@@ -1,0 +1,16 @@
+# Claude notes (private, not for the repo)
+CLAUDE.md
+CLAUDE.local.md
+.claude/settings.local.json
+
+# Secrets: never commit. Keep .env.example as a safe template.
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+.venv/
+
+# Node
+node_modules/

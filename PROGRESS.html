@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentTrial Progress</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --card: #ffffff; --text: #1d1d1b; --muted: #6b6b66;
+    --line: #e3e3de; --accent: #2f6fde; --accent-soft: #e6eefc;
+    --done: #1f8a4c; --done-soft: #e3f4ea; --wait: #b25e00; --wait-soft: #fff1df;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151517; --card: #1f1f22; --text: #ececea; --muted: #a0a09a;
+      --line: #34343a; --accent: #7aa7ff; --accent-soft: #1f2b44;
+      --done: #5fcf8f; --done-soft: #1b3226; --wait: #ffb766; --wait-soft: #3a2a17;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 20px; margin: 40px 0 12px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+
+  .here {
+    background: var(--accent-soft); border: 1px solid var(--accent);
+    border-radius: 12px; padding: 18px 20px;
+  }
+  .here .label { font-size: 13px; font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; }
+  .here .name { font-size: 22px; font-weight: 700; margin: 2px 0 6px; }
+
+  .bar { height: 10px; background: var(--line); border-radius: 99px; overflow: hidden; margin: 14px 0 4px; }
+  .bar > div { height: 100%; background: var(--accent); }
+  .bar-text { font-size: 14px; color: var(--muted); }
+
+  .waiting {
+    background: var(--wait-soft); border: 1px solid var(--wait);
+    border-radius: 12px; padding: 16px 20px; margin-top: 16px;
+  }
+  .waiting strong { color: var(--wait); }
+  .waiting ul { margin: 8px 0 0; padding-left: 20px; }
+
+  .flow {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    font-size: 14px; color: var(--muted);
+  }
+  .flow span { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; color: var(--text); }
+
+  .phase {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px 20px; margin-bottom: 12px;
+  }
+  .phase.now { border: 2px solid var(--accent); }
+  .phase.done { opacity: .8; }
+  .phase-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+  .phase-title { font-weight: 700; font-size: 17px; }
+  .phase p { margin: 6px 0 0; }
+  .phase .k { color: var(--muted); font-size: 14px; }
+
+  .tag { font-size: 12px; font-weight: 700; border-radius: 99px; padding: 2px 10px; white-space: nowrap; }
+  .tag.done  { background: var(--done-soft); color: var(--done); }
+  .tag.now   { background: var(--accent); color: #fff; }
+  .tag.next  { background: var(--accent-soft); color: var(--accent); }
+  .tag.later { background: var(--line); color: var(--muted); }
+
+  dl { margin: 0; }
+  dt { font-weight: 700; margin-top: 12px; }
+  dd { margin: 2px 0 0; color: var(--muted); }
+  footer { margin-top: 40px; font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>AgentTrial: build progress</h1>
+  <p class="sub">Where we are, what is done, and what comes next.</p>
+
+  <section class="here" id="here"></section>
+
+  <section class="waiting" id="waiting"></section>
+
+  <h2>How AgentTrial works (the big picture)</h2>
+  <div class="flow">
+    <span>Target MCP server</span>→<span>Connector</span>→<span>Test tasks</span>→<span>Agent runner</span>→<span>Judge</span>→<span>Fixer</span>→<span>Re-run</span>→<span>Report</span>
+  </div>
+
+  <h2>All phases</h2>
+  <div id="phases"></div>
+
+  <h2>Key words</h2>
+  <dl>
+    <dt>Agent</dt><dd>An AI model that can call tools (not just chat).</dd>
+    <dt>MCP (Model Context Protocol)</dt><dd>A standard way for agents to connect to products. A company publishes an "MCP server" that lists its tools.</dd>
+    <dt>Tool</dt><dd>One action on an MCP server. The agent only sees its name, description and input schema (the list of inputs).</dd>
+    <dt>Task</dt><dd>A realistic user request, plus the tool and inputs we expect the agent to use.</dd>
+    <dt>Run</dt><dd>One model trying one task.</dd>
+    <dt>Fix patch</dt><dd>Better tool descriptions and error messages that we suggest to the company.</dd>
+  </dl>
+
+  <footer id="updated"></footer>
+</main>
+
+<script>
+  // ===== EDIT THIS SECTION AT THE END OF EVERY PHASE =====
+  // status: "done" | "now" | "next" | "later"
+  const LAST_UPDATED = "2026-12-14";
+
+  const WAITING_ON_YOU = [
+    "Read the AgentTrial overview in Claude Code.",
+    "Answer the Phase 0 questions (AI keys, laptop, languages, time, repo type).",
+  ];
+
+  const PHASES = [
+    { n: 0,  status: "now",   name: "Interview and research",
+      goal: "Understand your situation and study what already exists.",
+      build: "No code. A research report: similar tools, ideas to borrow, risks, decisions to make.",
+      learn: "What MCP is, how others test AI agents, where AgentTrial fits." },
+    { n: 1,  status: "next",  name: "Design and skeleton",
+      goal: "Agree on the architecture and tech, then create an empty project that runs.",
+      build: "Design document, folder layout, setup instructions.",
+      learn: "How the parts of the system connect." },
+    { n: 2,  status: "later", name: "Practice target and connector",
+      goal: "A small, deliberately weak MCP server we own, and code that connects to it.",
+      build: "Practice server + connector that lists tools and calls them safely.",
+      learn: "What the agent actually sees: names, descriptions, schemas." },
+    { n: 3,  status: "later", name: "Task creation",
+      goal: "Realistic test tasks with the expected tool and inputs.",
+      build: "Hand-written tasks + generated tasks. You review them.",
+      learn: "What makes a good test task, and why bad tasks give false scores." },
+    { n: 4,  status: "later", name: "Agent runner",
+      goal: "A loop where a model sees the tools, picks calls, gets results and continues.",
+      build: "Runner with full logs, easy model swap, in-memory description override.",
+      learn: "How an agent loop works step by step." },
+    { n: 5,  status: "later", name: "Judge and metrics",
+      goal: "Decide pass or fail, label why it failed, and compute scores.",
+      build: "Judge, failure labels, precision/recall, confusion matrix, offline tests.",
+      learn: "How to measure agents honestly." },
+    { n: 6,  status: "later", name: "Fixer and proof",
+      goal: "Rewrite weak tool descriptions and prove the fix with a before/after score.",
+      build: "Fixer, re-run on the same tasks and on hidden tasks, a patch file.",
+      learn: "Why some descriptions confuse agents, and how to prove a fix works." },
+    { n: 7,  status: "later", name: "Storage and reports",
+      goal: "Save runs and produce a report a founder reads in 2 minutes.",
+      build: "Run storage + report (Markdown and HTML).",
+      learn: "How to present results clearly and honestly." },
+    { n: 8,  status: "later", name: "Interface",
+      goal: "Easy way to start a scan and view a report.",
+      build: "Command-line flow first, then a small web page.",
+      learn: "How users will actually use the product." },
+    { n: 9,  status: "later", name: "Real targets",
+      goal: "Safely test several public MCP servers you approve.",
+      build: "Batch scanner + anonymized benchmark.",
+      learn: "Safe, rate-limited testing of other people's servers." },
+    { n: 10, status: "later", name: "Packaging and launch basics",
+      goal: "Make it deployable, safe on cost, and documented.",
+      build: "Deployment, cost limits, README, path to monitoring.",
+      learn: "What it takes to ship a real product." },
+    { n: 11, status: "later", name: "Go-to-market assets",
+      goal: "Material to find your first paying client.",
+      build: "Report template, benchmark page, outreach tracker, email templates.",
+      learn: "How to sell with real numbers, not promises." },
+  ];
+  // ===== END OF EDIT SECTION =====
+
+  const TAG_TEXT = { done: "Done", now: "Now", next: "Next", later: "Later" };
+
+  function renderHere() {
+    const current = PHASES.find(p => p.status === "now") || PHASES[PHASES.length - 1];
+    const doneCount = PHASES.filter(p => p.status === "done").length;
+    const percent = Math.round((doneCount / PHASES.length) * 100);
+    document.getElementById("here").innerHTML = `
+      <div class="label">We are here</div>
+      <div class="name">Phase ${current.n}: ${current.name}</div>
+      <div>${current.goal}</div>
+      <div class="bar"><div style="width:${percent}%"></div></div>
+      <div class="bar-text">${doneCount} of ${PHASES.length} phases done</div>`;
+  }
+
+  function renderWaiting() {
+    const box = document.getElementById("waiting");
+    if (WAITING_ON_YOU.length === 0) { box.hidden = true; return; }
+    box.innerHTML = `<strong>Waiting on you</strong>
+      <ul>${WAITING_ON_YOU.map(item => `<li>${item}</li>`).join("")}</ul>`;
+  }
+
+  function renderPhases() {
+    document.getElementById("phases").innerHTML = PHASES.map(p => `
+      <article class="phase ${p.status}">
+        <div class="phase-head">
+          <span class="phase-title">Phase ${p.n}: ${p.name}</span>
+          <span class="tag ${p.status}">${TAG_TEXT[p.status]}</span>
+        </div>
+        <p>${p.goal}</p>
+        <p><span class="k">We build:</span> ${p.build}</p>
+        <p><span class="k">You learn:</span> ${p.learn}</p>
+      </article>`).join("");
+  }
+
+  renderHere();
+  renderWaiting();
+  renderPhases();
+  document.getElementById("updated").textContent = `Last updated: ${LAST_UPDATED}`;
+</script>
+</body>
+</html>
