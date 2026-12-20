@@ -1,13 +1,17 @@
 """Offline tests for the parts that decide pass/fail, safety and scores.
 
-Run:  python -m unittest -v
+Run from the project folder:  python -m unittest discover tests -v
 No internet and no API keys needed.
 """
 
 import asyncio
+import sys
 import unittest
+from pathlib import Path
 
-import agenttrial as at
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))  # find the app code
+
+import agenttrial as at  # noqa: E402
 
 SCHEMAS = {
     "get_invoice": {"properties": {"id": {"type": "string"}}, "required": ["id"]},

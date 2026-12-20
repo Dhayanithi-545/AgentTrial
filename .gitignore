@@ -15,4 +15,8 @@ __pycache__/
 # Scan output and model-call cache (may hold third-party data; never publish raw)
 results/
 .cache/
-tasks_draft.json
+data/tasks_draft.json
+
+# Private research and notes (kept on this PC only)
+reports/
+research_notes/

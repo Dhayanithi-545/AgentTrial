@@ -6,7 +6,7 @@ unstated formats, and an unhelpful error message. AgentTrial should find
 these problems, rewrite the metadata, and prove the rewrite helps.
 
 Run it alone (it waits for an MCP client on stdin/stdout):
-    python practice_server.py
+    python src/practice_server.py
 """
 
 from mcp.server import MCPServer

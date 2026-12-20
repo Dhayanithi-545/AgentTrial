@@ -8,20 +8,20 @@ Built and tested offline: practice server, connector, safety filter, 24 tasks, a
 
 **Not done yet (needs you):**
 1. **A real-model scan.** No API key was on this machine. Put your Groq and Gemini keys in `.env`, then run the scan command in the README. This is the first real proof.
-2. **Review `tasks.json`.** You are the human reviewer. Bad tasks give false scores.
+2. **Review `data/tasks.json`.** You are the human reviewer. Bad tasks give false scores.
 3. **Real third-party targets (phase 9).** You must approve each server first (see the safety skill).
 4. **Web page (phase 8b).** Skipped on purpose to keep files minimal. The CLI + `report.md` is enough for a done-for-you service.
 
 ## How the files connect
 
 ```
-practice_server.py  (or any MCP server / URL)
+src/practice_server.py  (or any MCP server / URL)
         │  MCP (stdio or HTTP)
         ▼
-agenttrial.py
+src/agenttrial.py
   1 settings ─ 2 safety filter ─ 3 AI model calls (cache, limits, budget)
         │
-  4 runner: model sees tools → calls → reads result → repeats   ◄── tasks.json
+  4 runner: model sees tools → calls → reads result → repeats   ◄── data/tasks.json
         │
   5 judge (pass/fail + label) → 6 metrics
         │
@@ -31,23 +31,23 @@ agenttrial.py
         │
   8 report → results/<date>/report.md, results.json, patch.json
 
-test_agenttrial.py checks sections 2, 4, 5, 6, 7 offline.
+tests/test_agenttrial.py checks sections 2, 4, 5, 6, 7 offline.
 ```
 
 ### File cards
 
-**agenttrial.py**: the whole engine.
+**src/agenttrial.py**: the whole engine.
 - Main parts: `classify_tool` (safety), `LLM.chat` (one function for all providers + cache), `run_task` (agent loop), `judge` (rules decide pass/fail), `summarize` (metrics), `propose_fixes` (fixer), `write_report`, `cmd_scan` (the full pipeline).
 - What could break: provider model names change; free-tier limits change; a new MCP SDK version renames things.
-- Try it: `python agenttrial.py scan --models mock --trials 2`
+- Try it: `python src/agenttrial.py scan --models mock --trials 2`
 
-**practice_server.py**: our weak practice target.
+**src/practice_server.py**: our weak practice target.
 - 8 billing tools that work correctly but have bad descriptions (vague, look-alike pairs, unstated formats, useless errors). `refund_invoice` is a write tool, so it must be skipped.
-- Try it: `python agenttrial.py tools`
+- Try it: `python src/agenttrial.py tools`
 
-**tasks.json**: 24 tasks. Each has the request, the expected tool calls, and acceptable values. Steps can list alternatives (e.g. `find_customer` or `list_customers`). `"expected_calls": []` means "the right move is to call nothing".
+**data/tasks.json**: 24 tasks. Each has the request, the expected tool calls, and acceptable values. Steps can list alternatives (e.g. `find_customer` or `list_customers`). `"expected_calls": []` means "the right move is to call nothing".
 
-**test_agenttrial.py**: 18 offline tests. Run `python -m unittest -v`.
+**tests/test_agenttrial.py**: 18 offline tests. Run `python -m unittest discover tests -v`.
 
 ## Decisions
 
@@ -68,6 +68,8 @@ Made by Claude while you were away. Change any of them; each says when to revisi
 | 12-20 | Offline baseline | none; keyword "mock" | `mock` keyword baseline | Lets you run the whole pipeline with no key; clearly labelled "not an AI" | — |
 | 12-20 | Interface | CLI; web app | CLI only | Minimal files; done-for-you service only needs a report | Clients want self-serve |
 | 12-20 | Git | branch + merge per phase; commit to main | Commit to `main` per phase and push | You were away and asked me not to stop; nothing to merge | You are back: use branches again |
+| 12-20 | Folders (your request) | flat; `src/` `data/` `tests/` | `src/` code, `data/` tasks, `tests/` tests | Easy to see what is code, data and checks | — |
+| 12-20 | Private files (your request) | commit; ignore | `reports/`, `research_notes/`, `results/` git-ignored and removed from GitHub | Private research and client data stay on your PC (older commits still hold the research) | — |
 | 12-20 | Removed `AGENTTRIAL_SKILLS_INSTALL.md` | keep; remove | Remove | Skills are installed; fewer files (it stays in git history) | — |
 
 ## Glossary
@@ -110,7 +112,7 @@ Open questions:
 - Are the default model names still live on Groq and Gemini?
 - Which 3 public servers will you approve for phase 9?
 
-Next: add your keys, run a real scan, review `tasks.json`, choose phase-9 targets.
+Next: add your keys, run a real scan, review `data/tasks.json`, choose phase-9 targets.
 
 ## Questions to check your understanding
 

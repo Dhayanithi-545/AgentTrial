@@ -9,10 +9,10 @@ One file, read it top to bottom:
                                  9. Command line
 
 Commands:
-  python agenttrial.py tools                      # what the agent sees + safety class
-  python agenttrial.py draft-tasks --model groq:llama-3.3-70b-versatile   # AI drafts tasks; you review
-  python agenttrial.py scan --models mock         # offline demo, no API key needed
-  python agenttrial.py scan --models groq:llama-3.3-70b-versatile,gemini:gemini-2.5-flash-lite
+  python src/agenttrial.py tools                      # what the agent sees + safety class
+  python src/agenttrial.py draft-tasks --model groq:llama-3.3-70b-versatile   # AI drafts tasks; you review
+  python src/agenttrial.py scan --models mock         # offline demo, no API key needed
+  python src/agenttrial.py scan --models groq:llama-3.3-70b-versatile,gemini:gemini-2.5-flash-lite
 """
 
 import argparse
@@ -33,9 +33,9 @@ from pathlib import Path
 
 from mcp import Client, MCPError, StdioServerParameters
 
-HERE = Path(__file__).parent
-CACHE_DIR = HERE / ".cache"
-RESULTS_DIR = HERE / "results"
+ROOT = Path(__file__).resolve().parent.parent  # project folder (this file lives in src/)
+CACHE_DIR = ROOT / ".cache"
+RESULTS_DIR = ROOT / "results"
 
 # ---------------------------------------------------------------------------
 # 1. Settings and providers
@@ -52,7 +52,7 @@ PROVIDERS = {
 }
 # Model names change often: check the provider's model list before a real scan.
 DEFAULT_MODELS = "groq:llama-3.3-70b-versatile,gemini:gemini-2.5-flash-lite"
-DEFAULT_TARGET = "python practice_server.py"
+DEFAULT_TARGET = "python src/practice_server.py"
 
 MAX_STEPS = 8            # model turns per task; more = TOO_MANY_STEPS
 MAX_LLM_CALLS = 1500     # hard budget per scan (cached calls are free)
@@ -66,7 +66,7 @@ SYSTEM_PROMPT = (
 )
 
 
-def load_env(path=HERE / ".env"):
+def load_env(path=ROOT / ".env"):
     """Read KEY=value lines from .env into the environment (no extra library needed)."""
     if not path.exists():
         return
@@ -249,7 +249,7 @@ def make_client(target):
     parts = shlex.split(target, posix=os.name != "nt")
     if parts[0] in ("python", "python3", "py"):
         parts[0] = sys.executable  # use this virtual env's Python
-    return Client(StdioServerParameters(command=parts[0], args=parts[1:], cwd=str(HERE)))
+    return Client(StdioServerParameters(command=parts[0], args=parts[1:], cwd=str(ROOT)))
 
 
 async def list_target_tools(client):
@@ -788,10 +788,10 @@ def main():
     draft.add_argument("--target", default=DEFAULT_TARGET)
     draft.add_argument("--model", required=True, help="provider:model")
     draft.add_argument("--count", type=int, default=24)
-    draft.add_argument("--out", default="tasks_draft.json")
+    draft.add_argument("--out", default=str(ROOT / "data" / "tasks_draft.json"))
     scan = sub.add_parser("scan", help="run tasks, judge, fix, re-run, write a report")
     scan.add_argument("--target", default=DEFAULT_TARGET, help="server command or https URL")
-    scan.add_argument("--tasks", default=str(HERE / "tasks.json"))
+    scan.add_argument("--tasks", default=str(ROOT / "data" / "tasks.json"))
     scan.add_argument("--models", default=DEFAULT_MODELS, help="comma list of provider:model, or mock")
     scan.add_argument("--trials", type=int, default=3)
     scan.add_argument("--fixer-model", default=None)
