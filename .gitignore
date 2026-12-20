@@ -12,5 +12,7 @@ CLAUDE.local.md
 __pycache__/
 .venv/
 
-# Node
-node_modules/
+# Scan output and model-call cache (may hold third-party data; never publish raw)
+results/
+.cache/
+tasks_draft.json
