@@ -85,8 +85,15 @@
 
   <h2>How AgentTrial works (the big picture)</h2>
   <div class="flow">
-    <span>Target MCP server</span>→<span>Connector</span>→<span>Test tasks</span>→<span>Agent runner</span>→<span>Judge</span>→<span>Fixer</span>→<span>Re-run</span>→<span>Report</span>
+    <span>Paste MCP link</span>→<span>Connector</span>→<span>Instant Check</span>→<span>Safety</span>→<span>Task Builder</span>→<span>Task Check</span>→<span>Test Agent</span>→<span>Judge</span>→<span>Fixer</span>→<span>Proof</span>→<span>Report</span>
   </div>
+
+  <h2>What changed</h2>
+  <div id="changes"></div>
+
+  <h2>The agents</h2>
+  <p class="sub" id="agent-count"></p>
+  <div id="agents"></div>
 
   <h2>All phases</h2>
   <div id="phases"></div>
@@ -107,12 +114,48 @@
 <script>
   // ===== EDIT THIS SECTION AT THE END OF EVERY PHASE =====
   // status: "done" | "now" | "next" | "later"
-  const LAST_UPDATED = "2026-12-20";
+  const LAST_UPDATED = "2026-12-22";
 
   const WAITING_ON_YOU = [
-    "Put your Groq and Gemini keys in .env, then run a real scan (see README).",
-    "Review tasks.json: you are the human reviewer of the tests.",
-    "Choose 3 public MCP servers you approve for testing (phase 9).",
+    "Reply \"go\" to start Phase A (fix the base) on branch phase-a-fix-base.",
+    "Approve installing: truststore (fixes the certificate error), langgraph, langchain.",
+    "Add a GEMINI_API_KEY to .env (only Groq is set now) so we can test 2 models.",
+  ];
+
+  // Newest first. What changed and why.
+  const CHANGES = [
+    { date: "2026-12-22", what: "Phase A: engine split into small modules",
+      detail: "The 809-line file is now src/engine/ (settings, connect, safety, llm, runner, judge, metrics, fixer, report) + a short command line. Same results: offline demo still 23 of 72." },
+    { date: "2026-12-22", what: "Phase A: AI calls work on the office network",
+      detail: "Fixed the certificate error with truststore. Llama 3.3 70B was retired on Groq: new defaults are gpt-oss-120b and qwen3.8-27b. A retired model or bad key now stops the scan at once with a clear message." },
+    { date: "2026-12-22", what: "Phase A: real servers connect, with clear errors",
+      detail: "Login with a token or any header (from env vars). Servers that fail now get one plain sentence (needs login, wrong path, not MCP, unreachable) instead of a long Python error. Checked on 10 URLs." },
+    { date: "2026-12-22", what: "Phase A: smarter safety filter",
+      detail: "4 labels: read-only, likely-read-only, unsure, write. The first verb in the name decides. Good read tools on AWS, Context7, DeepWiki and GitMCP are no longer blocked. You confirm unsure tools; write tools are never called." },
+    { date: "2026-12-22", what: "Fewer agents: 8 → 3 AI agents",
+      detail: "Merged Explorer + Task Writer + Task Checker into Task Builder. Merged Failure Analyst into Fixer. Safety and Report now use rules, not AI. Left: Task Builder, Test Agent, Fixer." },
+    { date: "2026-12-22", what: "Health check on real servers",
+      detail: "Connected to 8 public MCP servers (list tools only). 6 connected, 2 crashed (Semgrep, GitHub: login needed). Found 5 problems: certificate error blocks all AI calls on this PC, safety filter blocks good tools, tasks only fit the practice server, no login support, no UI." },
+    { date: "2026-12-22", what: "New plan: AgentTrial Web",
+      detail: "No-login web app: paste an MCP link (+ key if needed), get a detailed report. Phases A to G replace old phase 9 (Real targets)." },
+    { date: "2026-12-22", what: "Decisions recorded in GUIDE.md",
+      detail: "LangGraph + LangChain for agents. Python FastAPI backend + TypeScript React frontend. Our free AI keys with a daily limit per visitor." },
+    { date: "2026-12-22", what: "This page",
+      detail: "Added: new phases A to G, the agents list, and this What changed log." },
+  ];
+
+  // The LangGraph pipeline. ai: true = uses an AI model. false = fixed rules (no AI).
+  const AGENTS = [
+    { name: "Connector",     ai: false, job: "Connects to the server (with login if needed) and lists its tools." },
+    { name: "Instant Check", ai: false, job: "Grades each tool description in seconds: missing text, vague words, overlaps, size." },
+    { name: "Safety",        ai: false, job: "Sorts tools into safe / unsafe / unsure. The user ticks which unsure tools are safe. Only safe tools are called." },
+    { name: "Task Builder",  ai: true,  job: "Calls safe tools to learn real data, then writes realistic test tasks with the expected tool and inputs." },
+    { name: "Task Check",    ai: false, job: "Test-calls the expected tool for every task. Drops tasks that fail." },
+    { name: "Test Agent",    ai: true,  job: "The AI being tested. 2 to 3 models each try every task, several times." },
+    { name: "Judge",         ai: false, job: "Fixed rules decide pass or fail and label why. Never an AI." },
+    { name: "Fixer",         ai: true,  job: "Reads the failures, explains the cause per tool, and rewrites weak descriptions." },
+    { name: "Proof",         ai: false, job: "Re-runs with the fix and compares before/after on tasks the Fixer never saw." },
+    { name: "Report",        ai: false, job: "Fills the report template with the real numbers and the Fixer's explanations." },
   ];
 
   const PHASES = [
@@ -152,11 +195,35 @@
       goal: "Easy way to start a scan and view a report.",
       build: "Command line (tools, draft-tasks, scan). Web page skipped on purpose to keep files minimal.",
       learn: "How users will actually use the product." },
-    { n: 9,  status: "now"  , name: "Real targets",
-      goal: "Safely test several public MCP servers you approve.",
-      build: "Batch scanner + anonymized benchmark.",
-      learn: "Safe, rate-limited testing of other people's servers." },
-    { n: 10, status: "next", name: "Packaging and launch basics",
+    { n: "A", status: "now", name: "Fix the base",
+      goal: "Make the engine work on real servers, not only the practice one.",
+      build: "Certificate fix, better safety filter, login headers (API key / token), clear errors, split the big file into small modules.",
+      learn: "Why real servers break tools that work on a practice server." },
+    { n: "B", status: "next", name: "Agents with LangGraph: auto tasks",
+      goal: "Any server gets good test tasks automatically.",
+      build: "LangGraph pipeline with the Task Builder agent + Task Check (test call). Looser input rules for free text like search words.",
+      learn: "What LangGraph is: steps (nodes), shared state, and edges." },
+    { n: "C", status: "later", name: "Instant Check",
+      goal: "A useful grade in seconds, with no AI calls.",
+      build: "Rules that grade each tool's description and inputs.",
+      learn: "What makes a tool description good or bad." },
+    { n: "D", status: "later", name: "Web backend",
+      goal: "Start a scan over the web and watch it live.",
+      build: "FastAPI: start scan, live progress, saved reports, share link, limits per visitor, blocks internal addresses.",
+      learn: "APIs, background jobs, and keeping a public site safe." },
+    { n: "E", status: "later", name: "Frontend",
+      goal: "A proper web app: paste link, watch progress, read the report.",
+      build: "TypeScript React (Vite), designed with Hallmark and checked with its design audit.",
+      learn: "How the browser talks to the backend." },
+    { n: "F", status: "later", name: "OAuth login",
+      goal: "Test servers that need a \"Log in with...\" pop-up.",
+      build: "OAuth 2.1 sign-in using the MCP SDK.",
+      learn: "How OAuth works, in simple steps." },
+    { n: "G", status: "later", name: "Real benchmark and compare",
+      goal: "Prove it works on 6+ real public servers.",
+      build: "Scan all, hand-check 20 runs for judge accuracy, compare with MCP Inspector.",
+      learn: "How to trust (or not trust) your own numbers." },
+    { n: 10, status: "later", name: "Packaging and launch basics",
       goal: "Make it deployable, safe on cost, and documented.",
       build: "Deployment, cost limits, README, path to monitoring.",
       learn: "What it takes to ship a real product." },
@@ -201,8 +268,32 @@
       </article>`).join("");
   }
 
+  function renderChanges() {
+    document.getElementById("changes").innerHTML = CHANGES.map(c => `
+      <article class="phase">
+        <div class="phase-head"><span class="phase-title">${c.what}</span><span class="tag later">${c.date}</span></div>
+        <p>${c.detail}</p>
+      </article>`).join("");
+  }
+
+  function renderAgents() {
+    const aiCount = AGENTS.filter(a => a.ai).length;
+    document.getElementById("agent-count").textContent =
+      `${AGENTS.length} steps in the LangGraph pipeline: ${aiCount} AI agents + ${AGENTS.length - aiCount} rule steps (no AI).`;
+    document.getElementById("agents").innerHTML = AGENTS.map((a, i) => `
+      <article class="phase">
+        <div class="phase-head">
+          <span class="phase-title">${i + 1}. ${a.name}</span>
+          <span class="tag ${a.ai ? "next" : "done"}">${a.ai ? "AI agent" : "Rules, no AI"}</span>
+        </div>
+        <p>${a.job}</p>
+      </article>`).join("");
+  }
+
   renderHere();
   renderWaiting();
+  renderChanges();
+  renderAgents();
   renderPhases();
   document.getElementById("updated").textContent = `Last updated: ${LAST_UPDATED}`;
 </script>

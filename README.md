@@ -11,7 +11,7 @@ target server -> list tools -> safety filter -> agent runs tasks -> judge -> met
 
 ```
 AgentTrial/
-├── src/          the app code
+├── src/          the app code (src/engine/ = the engine, src/agenttrial.py = command line)
 ├── data/         test tasks
 ├── tests/        offline tests
 ├── .claude/      Claude Code skills for this project
@@ -24,7 +24,8 @@ Not in git (stay on your PC only): `results/` (scan reports), `reports/` and `re
 
 | File | What it is |
 |---|---|
-| `src/agenttrial.py` | The whole engine and the command line. Sections 1–9, read top to bottom. |
+| `src/agenttrial.py` | The command line: `tools`, `scan`, `draft-tasks`. |
+| `src/engine/` | The engine, one small module per job: connect, safety, llm, runner, judge, metrics, fixer, report. |
 | `src/practice_server.py` | A small billing MCP server with deliberately weak tool descriptions. Our practice target. |
 | `data/tasks.json` | 24 test tasks for the practice server (14 tuning, 10 held-out). |
 | `tests/test_agenttrial.py` | Offline tests for the judge, safety filter, metrics, fixer and runner. |
@@ -45,14 +46,30 @@ copy .env.example .env          # Ubuntu: cp .env.example .env   then add your k
 ```bash
 python -m unittest discover tests -v              # offline tests, no keys needed
 python src/agenttrial.py tools                    # see tools exactly as the agent sees them
+python src/agenttrial.py tools --target https://learn.microsoft.com/api/mcp    # any public MCP server
 python src/agenttrial.py scan --models mock       # offline demo with a keyword baseline (not an AI)
-python src/agenttrial.py scan --models groq:llama-3.3-70b-versatile,gemini:gemini-2.5-flash-lite --trials 3
-python src/agenttrial.py draft-tasks --model groq:llama-3.3-70b-versatile --target "python path/to/my_server.py"
+python src/agenttrial.py scan --models groq:openai/gpt-oss-120b,groq:qwen/qwen3.8-27b --trials 3
+python src/agenttrial.py draft-tasks --model groq:openai/gpt-oss-120b --target URL
 ```
 
 Each scan writes `results/<date-time>/report.md`, `results.json` and `patch.json` (the suggested fixes).
 
-Model names change often. Check the provider's model list if a name fails.
+Model names change often. If a name is retired, the scan stops at once and lists the models that exist.
+
+### Servers that need a login
+
+Secrets come from environment variables (put them in `.env`), never from the command line:
+
+```bash
+python src/agenttrial.py tools --target https://api.githubcopilot.com/mcp/ --token-env GITHUB_TOKEN   # Authorization: Bearer ...
+python src/agenttrial.py tools --target URL --header-env X-API-Key=MY_KEY                           # any header name
+```
+
+If connecting fails, you get one plain sentence: needs a login, wrong path, not an MCP server, or not reachable.
+
+### Tools marked "likely-read-only" or "unsure"
+
+They are not called until you confirm them: `--allow-tools name1,name2`. Write tools are never called on remote servers.
 
 ## Safety
 

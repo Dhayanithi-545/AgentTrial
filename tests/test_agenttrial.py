@@ -11,7 +11,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))  # find the app code
 
-import agenttrial as at  # noqa: E402
+from mcp import Client  # noqa: E402
+
+from engine.connect import list_target_tools, safe_url  # noqa: E402
+from engine.fixer import propose_fixes  # noqa: E402
+from engine.judge import judge, value_matches  # noqa: E402
+from engine.llm import LLM  # noqa: E402
+from engine.metrics import compare, pass_hat_k, summarize, wilson  # noqa: E402
+from engine.runner import run_task, to_model_tools  # noqa: E402
+from engine.safety import allowed_tools, classify_tool  # noqa: E402
 
 SCHEMAS = {
     "get_invoice": {"properties": {"id": {"type": "string"}}, "required": ["id"]},
@@ -33,12 +41,40 @@ class SafetyTests(unittest.TestCase):
         tools = [
             {"name": "get_invoice", "description": "Gets an invoice.", "annotations": {"read_only_hint": True}},
             {"name": "refund_invoice", "description": "Refund.", "annotations": {"read_only_hint": False}},
-            {"name": "list_things", "description": "Lists things."},  # no annotation = unknown
+            {"name": "list_things", "description": "Lists things."},  # no hint, read verb
             {"name": "sync", "description": "Sends data out.", "annotations": {"read_only_hint": True}},  # hint lies
+            {"name": "frobnicate", "description": "Does a thing."},  # no idea
         ]
-        self.assertEqual([at.classify_tool(t) for t in tools], ["read-only", "write", "unknown", "write"])
-        self.assertEqual([t["name"] for t in at.allowed_tools(tools)], ["get_invoice"])
-        self.assertEqual(len(at.allowed_tools(tools, allow_write=True)), 4)
+        self.assertEqual([classify_tool(t) for t in tools],
+                         ["read-only", "write", "likely-read-only", "write", "unsure"])
+        self.assertEqual([t["name"] for t in allowed_tools(tools)], ["get_invoice"])
+
+    def test_user_can_confirm_unsure_tools_but_never_write_tools(self):
+        tools = [{"name": "list_things", "description": "Lists things."},
+                 {"name": "frobnicate", "description": "Does a thing."},
+                 {"name": "delete_thing", "description": "Deletes a thing."}]
+        names = [t["name"] for t in allowed_tools(tools, confirmed=["list_things", "frobnicate", "delete_thing"])]
+        self.assertEqual(names, ["list_things", "frobnicate"])
+
+    def test_real_server_names(self):
+        """Cases from real public servers that the old filter got wrong."""
+        def label(name, description="", read_only=None):
+            hints = {} if read_only is None else {"read_only_hint": read_only}
+            return classify_tool({"name": name, "description": description, "annotations": hints})
+        long_doc = "Fetch full AWS doc pages as markdown. Then the content is updated, posted and redirected."
+        self.assertEqual(label("aws___read_documentation", long_doc, True), "read-only")
+        self.assertEqual(label("query-docs", "Query docs. Set the topic to narrow results.", True), "read-only")
+        self.assertEqual(label("ask_wiki_question", "Ask any question about a GitHub repository."), "likely-read-only")
+        self.assertEqual(label("list_orders", "Lists orders."), "likely-read-only")  # noun 'orders' is not a verb
+        self.assertEqual(label("getUserSettings", "Returns settings."), "likely-read-only")
+        self.assertEqual(label("get_and_delete_user", "Gets a user.", True), "write")  # danger word anywhere
+        self.assertEqual(label("create_issue", "Creates an issue.", True), "write")  # name beats the hint
+
+
+class ConnectTests(unittest.TestCase):
+    def test_safe_url_hides_secrets(self):
+        self.assertEqual(safe_url("https://user:pw@api.x.com/mcp?api_key=abc&v=2"), "https://api.x.com/mcp?api_key=***&v=***")
+        self.assertEqual(safe_url("python src/practice_server.py"), "python src/practice_server.py")
 
 
 class JudgeTests(unittest.TestCase):
@@ -48,7 +84,7 @@ class JudgeTests(unittest.TestCase):
                                    {"tool": "list_invoices", "args": {"customer_id": ["cus_2"]}}]}
 
     def check(self, task, run, expected):
-        self.assertEqual(at.judge(task, run, SCHEMAS), expected)
+        self.assertEqual(judge(task, run, SCHEMAS), expected)
 
     def test_pass_with_loose_string_match(self):
         self.check(self.single, run_with([{"tool": "get_invoice", "args": {"id": " INV_3 "}}]), (True, None))
@@ -87,21 +123,21 @@ class JudgeTests(unittest.TestCase):
         self.check(self.two_step, run_with(good[::-1]), (False, "WRONG_TOOL"))  # wrong order
 
     def test_numbers_and_booleans(self):
-        self.assertTrue(at.value_matches(5, [5.0]))
-        self.assertFalse(at.value_matches(True, [1]))
-        self.assertTrue(at.value_matches("2026-11", ["2026 11"]))
+        self.assertTrue(value_matches(5, [5.0]))
+        self.assertFalse(value_matches(True, [1]))
+        self.assertTrue(value_matches("2026-11", ["2026 11"]))
 
 
 class MetricTests(unittest.TestCase):
     def test_wilson_range(self):
-        low, high = at.wilson(27, 30)
+        low, high = wilson(27, 30)
         self.assertEqual((round(low * 100), round(high * 100)), (74, 97))
-        self.assertEqual(at.wilson(0, 0), (0.0, 0.0))
+        self.assertEqual(wilson(0, 0), (0.0, 0.0))
 
     def test_pass_all_trials(self):
         results = [{"task_id": "a", "model": "m", "passed": p} for p in (True, True, True)]
         results += [{"task_id": "b", "model": "m", "passed": p} for p in (True, False, True)]
-        self.assertEqual(at.pass_hat_k(results, 3), 0.5)
+        self.assertEqual(pass_hat_k(results, 3), 0.5)
 
     def test_precision_recall_github_example(self):
         """GitHub's example: list_issues also called in 3 of 10 search_issues tasks."""
@@ -113,7 +149,7 @@ class MetricTests(unittest.TestCase):
             results.append({"task_id": t["id"], "model": "m", "trial": 0, "steps": 1, "tokens_in": 0,
                             "tokens_out": 0, "passed": True, "label": None,
                             "calls": [{"tool": called, "args": {}, "is_error": False}]})
-        s = at.summarize(results, tasks, {"list_issues": {}, "search_issues": {}})
+        s = summarize(results, tasks, {"list_issues": {}, "search_issues": {}})
         self.assertAlmostEqual(s["per_tool"]["list_issues"]["precision"], 10 / 13)
         self.assertAlmostEqual(s["per_tool"]["search_issues"]["recall"], 0.7)
         self.assertEqual(s["confusion"]["search_issues"]["list_issues"], 3)
@@ -123,7 +159,7 @@ class MetricTests(unittest.TestCase):
                   {"task_id": "b", "model": "m", "trial": 0, "passed": True, "label": None}]
         after = [{"task_id": "a", "model": "m", "trial": 0, "passed": True, "label": None},
                  {"task_id": "b", "model": "m", "trial": 0, "passed": False, "label": "BAD_ARGS"}]
-        self.assertEqual(at.compare(before, after),
+        self.assertEqual(compare(before, after),
                          {"fixed": 1, "broken": 1, "before": 1, "after": 1, "pairs": 2})
 
 
@@ -141,7 +177,7 @@ class FixerTests(unittest.TestCase):
         tasks = [{"id": "t1", "task": "SECRET TASK WORDING", "expected_calls": [{"tool": "get_invoice", "args": {}}]}]
         runs = [{"task_id": "t1", "passed": False, "label": "WRONG_TOOL",
                  "calls": [{"tool": "search_invoices", "args": {}, "is_error": False, "output": "[]"}]}]
-        fixes = at.propose_fixes(FakeLLM(), "fake:model", tools, runs, tasks)
+        fixes = propose_fixes(FakeLLM(), "fake:model", tools, runs, tasks)
         self.assertEqual(list(fixes), ["get_invoice"])
         self.assertNotIn("SECRET TASK WORDING", seen["prompt"])
 
@@ -150,7 +186,7 @@ class RunnerTests(unittest.TestCase):
     def test_override_does_not_change_the_original(self):
         tools = [{"name": "get_invoice", "description": "Gets an invoice.",
                   "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}}}]
-        fixed = at.to_model_tools(tools, {"get_invoice": {"description": "New.", "params": {"id": "Invoice id."}}})
+        fixed = to_model_tools(tools, {"get_invoice": {"description": "New.", "params": {"id": "Invoice id."}}})
         self.assertEqual(fixed[0]["function"]["description"], "New.")
         self.assertEqual(fixed[0]["function"]["parameters"]["properties"]["id"]["description"], "Invoice id.")
         self.assertNotIn("description", tools[0]["input_schema"]["properties"]["id"])
@@ -160,18 +196,18 @@ class RunnerTests(unittest.TestCase):
         from practice_server import server
 
         async def go():
-            async with at.Client(server) as client:
-                tools = at.allowed_tools(await at.list_target_tools(client))
+            async with Client(server) as client:
+                tools = allowed_tools(await list_target_tools(client))
                 task = {"id": "x", "task": "Show me invoice inv_3.",
                         "expected_calls": [{"tool": "get_invoice", "args": {"id": ["inv_3"]}}]}
-                run = await at.run_task(at.LLM(), client, "mock:keyword", task, tools, {}, trial=0)
+                run = await run_task(LLM(), client, "mock:keyword", task, tools, {}, trial=0)
                 return tools, run, task
 
         tools, run, task = asyncio.run(go())
         self.assertNotIn("refund_invoice", [t["name"] for t in tools])
         self.assertEqual(run["calls"][0]["tool"], "get_invoice")
         self.assertIn("inv_3", run["calls"][0]["output"])
-        self.assertEqual(at.judge(task, run, {t["name"]: t["input_schema"] for t in tools}), (True, None))
+        self.assertEqual(judge(task, run, {t["name"]: t["input_schema"] for t in tools}), (True, None))
 
 
 if __name__ == "__main__":
