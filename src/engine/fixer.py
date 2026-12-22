@@ -1,4 +1,4 @@
-"""Fixer (rewrite weak tool metadata from tuning failures) and task drafting."""
+"""Fixer (AI agent): rewrite weak tool metadata, using only tuning failures."""
 
 import json
 import re
@@ -57,33 +57,3 @@ def propose_fixes(llm, model, tools, tuning_runs, tasks):
         return {}
     names = {t["name"] for t in tools}
     return {name: fix for name, fix in fixes.items() if name in names and isinstance(fix, dict)}
-
-
-TASK_PROMPT = """Write {count} realistic test tasks for an AI agent that can use these tools:
-{tools}
-
-Rules:
-- Write each request the way a real user talks. NEVER use tool names or argument names in the request.
-- About 40% easy (one obvious tool), 40% medium (values must be pulled from the wording), 20% tricky (two tools could fit).
-- Include 2 requests that no tool can do (expected_calls: []).
-- Each expected call lists the acceptable values for each argument, e.g. {{"id": ["inv_3"]}}.
-- Only use values that the server really has (see sample data below) so the task can succeed.
-- Put about 40% of tasks in split "heldout", the rest in "tuning".
-
-Sample data from the server:
-{samples}
-
-Return ONLY a JSON list like:
-[{{"id": "g01", "split": "tuning", "difficulty": "easy", "task": "...", "expected_calls": [{{"tool": "...", "args": {{"arg": ["value"]}}}}]}}]"""
-
-
-def draft_tasks(llm, model, tools, samples, count=24):
-    """Draft tasks with a model. A human MUST review them: bad tasks give false scores."""
-    shown = [{"name": t["name"], "description": t["description"], "input_schema": t["input_schema"]} for t in tools]
-    prompt = TASK_PROMPT.format(count=count, tools=json.dumps(shown, indent=1), samples=json.dumps(samples, indent=1))
-    reply = llm.chat(model, [{"role": "user", "content": prompt}], [], salt="tasks")
-    match = re.search(r"\[.*\]", reply["content"], re.S)
-    tasks = json.loads(match.group(0)) if match else []
-    names = {t["name"] for t in tools}
-    return [t for t in tasks if all(
-        (alt.get("tool") in names) for step in expected_steps(t) for alt in step)]

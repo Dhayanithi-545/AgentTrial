@@ -1,5 +1,6 @@
 """Judge: deterministic rules decide pass/fail (no AI judge)."""
 
+import json
 import math
 import re
 
@@ -12,6 +13,13 @@ def normalize(value):
 
 
 def value_matches(actual, acceptable):
+    """Does one argument value pass? `acceptable` is one of:
+      ["inv_3", "INV-3"]                 exact list (loose string match)
+      {"contains": ["timer", "python"]}  free text that must mention every word (search queries)
+      {"any": true}                      any non-empty value
+    """
+    if isinstance(acceptable, dict):
+        return rule_matches(actual, acceptable)
     for want in acceptable:
         if isinstance(want, bool) or isinstance(actual, bool):
             if actual is want:
@@ -22,6 +30,15 @@ def value_matches(actual, acceptable):
         elif normalize(actual) == normalize(want):
             return True
     return False
+
+
+def rule_matches(actual, rule):
+    if actual is None or actual == "" or actual == [] or actual == {}:
+        return False
+    if "contains" in rule:
+        text = (actual if isinstance(actual, str) else json.dumps(actual)).lower()
+        return all(str(word).lower() in text for word in rule["contains"])
+    return bool(rule.get("any"))
 
 
 def call_matches(call, expected, schemas):

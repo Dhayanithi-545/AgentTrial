@@ -46,27 +46,37 @@ class LLM:
     def verify_models(self, models):
         """Ask each provider which models exist, so a retired name fails at once with a clear list."""
         for provider in sorted({m.partition(":")[0] for m in models} - {"mock"}):
-            cfg = PROVIDERS[provider]
-            request = urllib.request.Request(
-                cfg["url"].replace("/chat/completions", "/models"),
-                headers={"Authorization": f"Bearer {os.environ.get(cfg['key'])}", "User-Agent": "agenttrial/0.2"})
-            try:
-                with urllib.request.urlopen(request, timeout=30, context=self.ssl) as response:
-                    known = {m["id"].removeprefix("models/") for m in json.loads(response.read())["data"]}
-            except urllib.error.HTTPError as err:
-                if err.code in (401, 403):
-                    raise SetupError(f"{provider} rejected the API key ({err.code}). Create a new key and put it in .env as {cfg['key']}.")
-                continue  # cannot check; the scan itself will report problems
-            except (urllib.error.URLError, TimeoutError) as err:
-                raise EnvError(f"Could not reach {provider}: {err}")
+            known = self._model_list(provider)
             for model in models:
                 prov, _, name = model.partition(":")
-                if prov == provider and name not in known:
+                if known is not None and prov == provider and name not in known:
                     raise SetupError(f"{provider} has no model '{name}'. Available: {', '.join(sorted(known))}")
 
-    def chat(self, model, messages, tools, salt=""):
+    def _model_list(self, provider):
+        """Model names from the provider, or None if it cannot say. Retries short network blips."""
+        cfg = PROVIDERS[provider]
+        request = urllib.request.Request(
+            cfg["url"].replace("/chat/completions", "/models"),
+            headers={"Authorization": f"Bearer {os.environ.get(cfg['key'])}", "User-Agent": "agenttrial/0.2"})
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(request, timeout=30, context=self.ssl) as response:
+                    return {m["id"].removeprefix("models/") for m in json.loads(response.read())["data"]}
+            except urllib.error.HTTPError as err:
+                if err.code in (401, 403):
+                    raise SetupError(f"{provider} rejected the API key ({err.code}). "
+                                     f"Create a new key and put it in .env as {cfg['key']}.")
+                return None  # cannot check; the scan itself will report problems
+            except (urllib.error.URLError, TimeoutError) as err:
+                if attempt == 2:
+                    raise EnvError(f"Could not reach {provider}: {err}")
+                time.sleep(5)
+
+    def chat(self, model, messages, tools, salt="", max_tokens=None):
         """Send one chat request. Returns the reply. Same request twice = read from cache."""
         payload = {"model": model, "messages": messages, "tools": tools, "salt": salt}
+        if max_tokens:  # only in the key when set, so old cache entries stay valid
+            payload["max_tokens"] = max_tokens
         key = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
         cache_file = CACHE_DIR / f"{key}.json"
         if cache_file.exists():
@@ -76,12 +86,12 @@ class LLM:
         if provider == "mock":
             result = mock_chat(messages, tools)
         else:
-            result = self._call_provider(provider, name, messages, tools)
+            result = self._call_provider(provider, name, messages, tools, max_tokens)
         CACHE_DIR.mkdir(exist_ok=True)
         cache_file.write_text(json.dumps(result), encoding="utf-8")
         return result
 
-    def _call_provider(self, provider, name, messages, tools):
+    def _call_provider(self, provider, name, messages, tools, max_tokens=None):
         self.check([f"{provider}:{name}"])
         cfg = PROVIDERS[provider]
         api_key = os.environ.get(cfg["key"])
@@ -89,6 +99,8 @@ class LLM:
             raise BudgetExceeded(f"Budget reached: {self.calls} calls, {self.tokens} tokens.")
 
         body = {"model": name, "messages": messages, "temperature": 0}
+        if max_tokens:
+            body["max_tokens"] = max_tokens
         if tools:
             body["tools"] = tools
         for attempt in range(4):

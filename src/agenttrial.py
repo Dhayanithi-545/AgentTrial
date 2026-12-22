@@ -1,10 +1,11 @@
 """AgentTrial command line. The engine lives in src/engine/.
 
 Commands:
-  python src/agenttrial.py tools --target https://mcp.deepwiki.com/mcp
-  python src/agenttrial.py scan --models mock                       # offline demo, no API key
-  python src/agenttrial.py scan --models groq:openai/gpt-oss-120b
-  python src/agenttrial.py draft-tasks --model groq:openai/gpt-oss-120b --target URL
+  python src/agenttrial.py tools --target https://learn.microsoft.com/api/mcp     # what the agent sees + safety
+  python src/agenttrial.py auto --target https://learn.microsoft.com/api/mcp      # AI writes + checks tasks, then scans
+  python src/agenttrial.py auto --target URL --tasks-only                         # only build tasks, for review
+  python src/agenttrial.py scan --tasks data/tasks.json                           # hand-written tasks
+  python src/agenttrial.py scan --models mock                                     # offline demo, no API key
 
 Login for servers that need it (secrets come from environment variables, never the command line):
   --token-env GITHUB_TOKEN               sends "Authorization: Bearer <value of GITHUB_TOKEN>"
@@ -16,17 +17,14 @@ import asyncio
 import json
 import os
 import sys
-from datetime import datetime
 from pathlib import Path
 
-from engine.connect import ConnectError, call_target, connect, is_remote, list_target_tools, safe_url
-from engine.fixer import draft_tasks, propose_fixes
-from engine.llm import LLM, BudgetExceeded, EnvError, SetupError
-from engine.metrics import compare, split_summary
-from engine.report import score_line, write_report
-from engine.runner import run_all
-from engine.safety import allowed_tools, classify_tool
-from engine.settings import DEFAULT_MODELS, DEFAULT_TARGET, RESULTS_DIR, ROOT, load_env
+from engine.connect import ConnectError, connect, is_remote, list_target_tools, safe_url
+from engine.llm import BudgetExceeded, EnvError, SetupError
+from engine.pipeline import run_scan, summaries
+from engine.report import score_line
+from engine.safety import classify_tool
+from engine.settings import DEFAULT_MODELS, DEFAULT_TARGET, ROOT, load_env
 
 
 def login_headers(args):
@@ -68,85 +66,67 @@ async def cmd_tools(args):
         print(f"Not called unless you confirm with --allow-tools: {','.join(unsure)}")
 
 
-async def cmd_draft_tasks(args):
-    """Collect sample data with argument-free safe calls, then ask a model for draft tasks."""
-    LLM.check([args.model])
-    llm = LLM()
-    llm.verify_models([args.model])
-    remote = is_remote(args.target)
-    async with connect(args.target, login_headers(args)) as client:
-        tools = allowed_tools(await list_target_tools(client), confirmed_names(args))
-        samples = {}
-        for t in tools:  # only tools that need no arguments, so we never guess inputs
-            if not t["input_schema"].get("required"):
-                _, samples[t["name"]] = await call_target(client, t["name"], {}, {t["name"]}, remote)
-    tasks = draft_tasks(llm, args.model, tools, {k: v[:800] for k, v in samples.items()}, args.count)
-    Path(args.out).write_text(json.dumps(tasks, indent=1), encoding="utf-8")
-    print(f"Wrote {len(tasks)} draft tasks to {args.out}. Review every task by hand before using it.")
+class Printer:
+    """Prints pipeline progress. Runs show as one character: . pass, F fail, E env error."""
+
+    def __init__(self):
+        self.model = None
+
+    def __call__(self, step, item):
+        if step != "run":
+            if self.model:
+                print()
+                self.model = None
+            print(f"[{step}] {item}", flush=True)
+            return
+        if item["model"] != self.model:
+            print(("\n" if self.model else "") + f"  {item['model']}: ", end="")
+            self.model = item["model"]
+        print("." if item["passed"] else ("E" if item["label"] == "ENV_ERROR" else "F"), end="", flush=True)
+
+
+def scan_inputs(args, tasks):
+    models = [m.strip() for m in args.models.split(",") if m.strip()]
+    real = [m for m in models if not m.startswith("mock")]
+    if args.allow_write and is_remote(args.target):
+        raise SystemExit("--allow-write is only for local servers you own.")
+    first_real = real[0] if real else None
+    fixer = None if args.no_fix else (args.fixer_model or first_real)
+    builder = None if tasks else (getattr(args, "builder_model", None) or first_real)
+    return {"target": args.target, "models": models, "trials": args.trials, "confirmed": confirmed_names(args),
+            "allow_write": args.allow_write, "tasks": tasks, "task_count": getattr(args, "count", 0),
+            "builder_model": builder,
+            "fixer_model": fixer, "tasks_only": getattr(args, "tasks_only", False)}
+
+
+async def run_and_print(args, tasks):
+    if args.allow_write:
+        print("WARNING: write tools are enabled. Only do this on a server you own.\n")
+    inputs = scan_inputs(args, tasks)
+    if not tasks and not inputs["builder_model"]:
+        raise SystemExit("Building tasks needs a real AI model (e.g. --models groq:openai/gpt-oss-120b).")
+    print(f"Target: {safe_url(args.target)} | Models: {', '.join(inputs['models'])} | Trials: {args.trials}")
+    final, llm = await run_scan(inputs, login_headers(args), Printer())
+    if final.get("tasks") and getattr(args, "save_tasks", None):
+        Path(args.save_tasks).write_text(json.dumps(final["tasks"], indent=1), encoding="utf-8")
+        print(f"Saved {len(final['tasks'])} tasks to {args.save_tasks}")
+    if final.get("stop_reason"):
+        print(f"\nStopped: {final['stop_reason']}")
+    if final.get("out_dir"):
+        s = summaries(final)
+        print(f"\nBefore: {score_line(s['before']['all'])}")
+        if s["after"]:
+            print(f"After:  {score_line(s['after']['all'])} | held-out {s['proof']['heldout']['before']} -> "
+                  f"{s['proof']['heldout']['after']} | fix {'accepted' if s['accepted'] else 'NOT recommended'}")
+    print(f"LLM calls: {llm.calls} | tokens: {llm.tokens}")
 
 
 async def cmd_scan(args):
-    models = [m.strip() for m in args.models.split(",") if m.strip()]
-    tasks = json.loads(Path(args.tasks).read_text(encoding="utf-8"))
-    LLM.check(models + ([args.fixer_model] if args.fixer_model else []))
-    remote = is_remote(args.target)
-    if args.allow_write:
-        if remote:
-            raise SystemExit("--allow-write is only for local servers you own.")
-        print("WARNING: write tools are enabled. Only do this on a server you own.\n")
-    llm = LLM()
-    llm.verify_models(models + ([args.fixer_model] if args.fixer_model else []))
-    async with connect(args.target, login_headers(args)) as client:
-        all_tools = await list_target_tools(client)
-        tools = allowed_tools(all_tools, confirmed_names(args), args.allow_write)
-        if not tools:
-            raise SystemExit("No tool is cleared for calling. Run the 'tools' command and confirm safe ones with --allow-tools.")
-        schemas = {t["name"]: t["input_schema"] for t in tools}
-        skipped = [t["name"] for t in all_tools if t not in tools]
-        print(f"Target: {safe_url(args.target)} | {len(tools)} tools allowed, skipped: {', '.join(skipped) or 'none'}")
-        print(f"Tasks: {len(tasks)} | Models: {', '.join(models)} | Trials: {args.trials}\n\nBefore:")
-        before_runs = await run_all(llm, client, models, tasks, tools, {}, args.trials, remote)
-        before = split_summary(before_runs, tasks, schemas)
+    await run_and_print(args, json.loads(Path(args.tasks).read_text(encoding="utf-8")))
 
-        fixes, after_runs, after, proof, accepted = {}, [], None, None, False
-        fixer = args.fixer_model or next((m for m in models if not m.startswith("mock")), None)
-        if args.no_fix:
-            print("\nFixer skipped (--no-fix).")
-        elif not fixer:
-            print("\nFixer skipped: it needs a real AI model (use --fixer-model provider:model).")
-        else:
-            tuning_ids = {t["id"] for t in tasks if t["split"] == "tuning"}
-            print(f"\nFixer ({fixer}) is rewriting metadata from tuning failures only...")
-            fixes = propose_fixes(llm, fixer, tools, [r for r in before_runs if r["task_id"] in tuning_ids], tasks)
-            if fixes:
-                print(f"Rewrote: {', '.join(fixes)}\n\nAfter:")
-                after_runs = await run_all(llm, client, models, tasks, tools, fixes, args.trials, remote)
-                after = split_summary(after_runs, tasks, schemas)
-                proof = {}
-                for split in ("tuning", "heldout"):
-                    chosen = {t["id"] for t in tasks if t["split"] == split}
-                    proof[split] = compare([r for r in before_runs if r["task_id"] in chosen],
-                                           [r for r in after_runs if r["task_id"] in chosen])
-                accepted = proof["heldout"]["after"] >= proof["heldout"]["before"]
-            else:
-                print("Fixer found nothing to change.")
 
-    out = RESULTS_DIR / datetime.now().strftime("%Y%m%d-%H%M%S")
-    out.mkdir(parents=True)
-    info = {"target": safe_url(args.target), "date": datetime.now().strftime("%Y-%m-%d"), "models": models,
-            "tasks": len(tasks), "tuning": sum(t["split"] == "tuning" for t in tasks),
-            "heldout": sum(t["split"] == "heldout" for t in tasks), "trials": args.trials,
-            "tools_tested": len(tools), "tools_total": len(all_tools), "skipped": skipped}
-    (out / "results.json").write_text(json.dumps({"info": info, "before": before_runs, "after": after_runs,
-                                                  "fixes": fixes, "accepted": accepted}, indent=1), encoding="utf-8")
-    if fixes:
-        (out / "patch.json").write_text(json.dumps(fixes, indent=1), encoding="utf-8")
-    write_report(out / "report.md", info, tools, before, after, fixes, accepted, proof)
-    print(f"\nBefore: {score_line(before['all'])}")
-    if after:
-        print(f"After:  {score_line(after['all'])} | held-out {proof['heldout']['before']} -> "
-              f"{proof['heldout']['after']} | fix {'accepted' if accepted else 'NOT recommended'}")
-    print(f"LLM calls: {llm.calls} | tokens: {llm.tokens}\nReport: {out / 'report.md'}")
+async def cmd_auto(args):
+    await run_and_print(args, [])
 
 
 def add_target_options(parser):
@@ -156,23 +136,29 @@ def add_target_options(parser):
     parser.add_argument("--allow-tools", help="comma list of likely-read-only/unsure tools you confirm are safe")
 
 
+def add_run_options(parser, trials):
+    parser.add_argument("--models", default=DEFAULT_MODELS, help="comma list of provider:model, or mock")
+    parser.add_argument("--trials", type=int, default=trials)
+    parser.add_argument("--fixer-model", default=None)
+    parser.add_argument("--no-fix", action="store_true")
+    parser.add_argument("--allow-write", action="store_true", help="only for local servers you own")
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description="Test how well AI agents use an MCP server.")
     sub = parser.add_subparsers(dest="command", required=True)
     add_target_options(sub.add_parser("tools", help="show the tools exactly as the agent sees them"))
-    draft = sub.add_parser("draft-tasks", help="ask a model to draft tasks for a new target (review them!)")
-    add_target_options(draft)
-    draft.add_argument("--model", required=True, help="provider:model")
-    draft.add_argument("--count", type=int, default=24)
-    draft.add_argument("--out", default=str(ROOT / "data" / "tasks_draft.json"))
-    scan = sub.add_parser("scan", help="run tasks, judge, fix, re-run, write a report")
+    auto = sub.add_parser("auto", help="AI writes and checks tasks for any server, then scans")
+    add_target_options(auto)
+    add_run_options(auto, trials=2)
+    auto.add_argument("--count", type=int, default=16, help="tasks to ask the Task Builder for")
+    auto.add_argument("--builder-model", default=None, help="default: first real model")
+    auto.add_argument("--tasks-only", action="store_true", help="stop after building tasks")
+    auto.add_argument("--save-tasks", default=str(ROOT / "data" / "tasks_draft.json"))
+    scan = sub.add_parser("scan", help="scan with hand-written tasks")
     add_target_options(scan)
+    add_run_options(scan, trials=3)
     scan.add_argument("--tasks", default=str(ROOT / "data" / "tasks.json"))
-    scan.add_argument("--models", default=DEFAULT_MODELS, help="comma list of provider:model, or mock")
-    scan.add_argument("--trials", type=int, default=3)
-    scan.add_argument("--fixer-model", default=None)
-    scan.add_argument("--no-fix", action="store_true")
-    scan.add_argument("--allow-write", action="store_true", help="only for local servers you own")
     return parser
 
 
@@ -180,7 +166,7 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to an older encoding
     load_env()
     args = build_parser().parse_args()
-    commands = {"tools": cmd_tools, "draft-tasks": cmd_draft_tasks, "scan": cmd_scan}
+    commands = {"tools": cmd_tools, "auto": cmd_auto, "scan": cmd_scan}
     try:
         asyncio.run(commands[args.command](args))
     except (ConnectError, SetupError, BudgetExceeded, EnvError) as err:

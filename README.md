@@ -25,7 +25,7 @@ Not in git (stay on your PC only): `results/` (scan reports), `reports/` and `re
 | File | What it is |
 |---|---|
 | `src/agenttrial.py` | The command line: `tools`, `scan`, `draft-tasks`. |
-| `src/engine/` | The engine, one small module per job: connect, safety, llm, runner, judge, metrics, fixer, report. |
+| `src/engine/` | The engine, one small module per job: connect, safety, llm, task_builder, task_check, runner, judge, metrics, fixer, report, and `pipeline.py` (LangGraph graph that links them). |
 | `src/practice_server.py` | A small billing MCP server with deliberately weak tool descriptions. Our practice target. |
 | `data/tasks.json` | 24 test tasks for the practice server (14 tuning, 10 held-out). |
 | `tests/test_agenttrial.py` | Offline tests for the judge, safety filter, metrics, fixer and runner. |
@@ -48,11 +48,14 @@ python -m unittest discover tests -v              # offline tests, no keys neede
 python src/agenttrial.py tools                    # see tools exactly as the agent sees them
 python src/agenttrial.py tools --target https://learn.microsoft.com/api/mcp    # any public MCP server
 python src/agenttrial.py scan --models mock       # offline demo with a keyword baseline (not an AI)
-python src/agenttrial.py scan --models groq:openai/gpt-oss-120b,groq:qwen/qwen3.8-27b --trials 3
-python src/agenttrial.py draft-tasks --model groq:openai/gpt-oss-120b --target URL
+python src/agenttrial.py scan --tasks data/tasks.json --trials 3          # your own hand-written tasks
+python src/agenttrial.py auto --target https://learn.microsoft.com/api/mcp     # AI writes + checks tasks, then scans
+python src/agenttrial.py auto --target URL --tasks-only                         # only build tasks, to review them
 ```
 
-Each scan writes `results/<date-time>/report.md`, `results.json` and `patch.json` (the suggested fixes).
+Each scan writes `results/<date-time>/report.md`, `results.json`, `tasks.json` and `patch.json` (the suggested fixes).
+
+`auto` = the Task Builder AI explores the server and writes tasks, Task Check test-calls each one and drops bad ones, then the scan runs. AI-written tasks are labelled as such in the report.
 
 Model names change often. If a name is retired, the scan stops at once and lists the models that exist.
 

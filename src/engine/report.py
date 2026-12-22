@@ -1,4 +1,6 @@
-"""Report: Markdown a founder can read in two minutes."""
+"""Report: Markdown a founder can read in two minutes, plus the raw JSON files."""
+
+import json
 
 
 def pct(x):
@@ -23,6 +25,9 @@ def write_report(path, info, tools, before, after, fixes, accepted, proof):
     if after:
         lines += ["**Verdict:** " + ("fix accepted: held-out score did not drop." if accepted
                                      else "fix NOT recommended: held-out score dropped. See proof below."), ""]
+    if info.get("auto_tasks"):
+        lines += [f"> Tasks were written by the Task Builder AI and test-called by Task Check "
+                  f"({info.get('dropped_tasks', 0)} bad tasks dropped). No human reviewed them: read `tasks.json`.", ""]
     if "mock:" in " ".join(info["models"]):
         lines += ["> Note: `mock` is a keyword baseline, not an AI model. Use real models for client reports.", ""]
     lines += ["## What we tested", "",
@@ -68,3 +73,17 @@ def write_report(path, info, tools, before, after, fixes, accepted, proof):
               f"- Tasks that passed in some trials but not others: {', '.join(b_all['flaky']) or 'none'}.",
               "- Server error messages cannot be changed by an override; rewrite them in the server code.", ""]
     path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def save_scan(out, info, state, s):
+    """Write report.md, results.json, tasks.json and patch.json (if there are fixes) into folder `out`."""
+    out.mkdir(parents=True, exist_ok=True)
+    raw = {"info": info, "tasks": state["tasks"], "dropped": state.get("dropped", []),
+           "before": state["before_runs"], "after": state.get("after_runs", []),
+           "fixes": state.get("fixes", {}), "accepted": s["accepted"]}
+    (out / "results.json").write_text(json.dumps(raw, indent=1), encoding="utf-8")
+    (out / "tasks.json").write_text(json.dumps(state["tasks"], indent=1), encoding="utf-8")
+    if state.get("fixes"):
+        (out / "patch.json").write_text(json.dumps(state["fixes"], indent=1), encoding="utf-8")
+    write_report(out / "report.md", info, state["tools"], s["before"], s["after"],
+                 state.get("fixes", {}), s["accepted"], s["proof"])

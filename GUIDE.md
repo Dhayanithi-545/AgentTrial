@@ -29,7 +29,10 @@ src/engine/
   runner    agent loop: model → tool call → result → repeat   ◄── data/tasks.json
   judge     fixed rules: pass/fail + failure label
   metrics   scores, ranges, before/after compare
-  fixer     rewrite weak descriptions (tuning failures only); draft tasks
+  task_builder  AI agent: explore the server with safe calls, write tasks
+  task_check    rules: test-call each task, drop bad ones
+  fixer     AI agent: rewrite weak descriptions (tuning failures only)
+  pipeline  LangGraph graph: inspect → build → check → run → fix → re-run → report
   report    results/<date>/report.md, results.json, patch.json
 
 tests/test_agenttrial.py checks safety, connect, judge, metrics, fixer, runner offline.
@@ -49,6 +52,13 @@ tests/test_agenttrial.py checks safety, connect, judge, metrics, fixer, runner o
 - What could break: an odd tool name with no known verb is "unsure" (safe side, but the user must confirm).
 
 **src/engine/llm.py**: one function for all AI providers (OpenAI format), cache, rate limit, retries, budget. `verify_models()` stops early if a model name is retired. `SetupError` = wrong key or model (no retry).
+
+**src/engine/pipeline.py**: the LangGraph graph. Each step is a node; they share one state dict. `run_scan()` connects, runs the graph and returns the final state. Used by the CLI now and the web app later.
+- What could break: a LangGraph major version changes `StateGraph`; a node returning a key not in `ScanState`.
+
+**src/engine/task_builder.py** (AI agent): `explore()` runs up to 10 model-proposed safe calls to learn real data; `write_tasks()` writes tasks with rules (`["exact"]`, `{"contains": [...]}`, `{"any": true}`) plus `example_args`. `parse_json()` keeps whole items if a reply was cut off.
+
+**src/engine/task_check.py** (rules): drops tasks that name the tool, use made-up arguments, break their own rules, or fail / return almost nothing when test-called.
 
 **src/engine/runner.py, judge.py, metrics.py, fixer.py, report.py**: the same logic as before, moved out of the old single file. `run_all()` now takes a `progress` function so the web app can stream progress.
 
@@ -90,6 +100,9 @@ Made by Claude while you were away. Change any of them; each says when to revisi
 | 12-22 | HTTPS certificates | turn off strict check; truststore | `truststore` (asks Windows/Ubuntu, like a browser) | Office network certificate broke every AI call on Python 3.14 | — |
 | 12-22 | Safety labels | 3 labels; 4 labels | read-only / likely-read-only / unsure / write; user confirms the middle two | Old filter blocked good tools on 4 of 6 real servers | — |
 | 12-22 | Default models | Llama 3.3 70B + Gemini | `groq:openai/gpt-oss-120b`, `groq:qwen/qwen3.8-27b` | Llama 3.3 70B retired on Groq; only Groq key works now; 2 model families | Groq list changes |
+| 12-22 | Research folders (your request) | private; public | `reports/`, `research_notes/` pushed to GitHub (checked: no secrets) | You asked to publish them | — |
+| 12-22 | LangChain part | add langchain-openai model wrapper; only langchain-core (comes with LangGraph) | Only `langgraph` (+ `langchain-core`) | Our `llm.py` already has cache, rate limit, budget; a second model layer would duplicate it | We need LangChain tools/agents |
+| 12-22 | Free-text argument rules | exact only; contains words; AI judge | `{"contains": [...]}` and `{"any": true}` rules, still checked by fixed code | Search queries can't match exactly; judge must stay repeatable | — |
 | 12-22 | Judge stays rules | — | LangGraph agents never decide pass/fail | Pass/fail must be repeatable and trusted | — |
 
 ## Glossary
@@ -117,6 +130,11 @@ Made by Claude while you were away. Change any of them; each says when to revisi
 - **OAuth**: a "Log in with..." flow where the user signs in on the provider's page and we get a token. Planned for phase F.
 - **Certificate (HTTPS)**: proof that a website is who it says it is. Office networks often use their own, which Python may reject.
 - **truststore**: a small library that lets Python check certificates the way Windows / Ubuntu do.
+- **LangGraph**: a library to build a program as a graph of steps (nodes) that share one state. We use it to link the scan steps and stream progress.
+- **Node / state / edge (LangGraph)**: node = one step; state = the shared dict of results; edge = which step runs next (can depend on the state).
+- **Task Builder**: our AI agent that explores a server and writes test tasks.
+- **Task Check**: fixed rules that test-call each task and drop the bad ones.
+- **Dry run**: calling the expected tool once with example inputs to prove a task can succeed.
 - **Keyword baseline (`mock`)**: picks the tool whose words match the request most. Not an AI. Shows how much the description words matter.
 
 ## Learning log

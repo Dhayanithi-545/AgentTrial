@@ -5,7 +5,9 @@ No internet and no API keys needed.
 """
 
 import asyncio
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -17,6 +19,9 @@ from engine.connect import list_target_tools, safe_url  # noqa: E402
 from engine.fixer import propose_fixes  # noqa: E402
 from engine.judge import judge, value_matches  # noqa: E402
 from engine.llm import LLM  # noqa: E402
+from engine.pipeline import build_graph  # noqa: E402
+from engine.task_check import problem_with, renumber  # noqa: E402
+from engine.task_builder import parse_json  # noqa: E402
 from engine.metrics import compare, pass_hat_k, summarize, wilson  # noqa: E402
 from engine.runner import run_task, to_model_tools  # noqa: E402
 from engine.safety import allowed_tools, classify_tool  # noqa: E402
@@ -168,7 +173,7 @@ class FixerTests(unittest.TestCase):
         seen = {}
 
         class FakeLLM:
-            def chat(self, model, messages, tools, salt=""):
+            def chat(self, model, messages, tools, salt="", max_tokens=None):
                 seen["prompt"] = messages[0]["content"]
                 return {"content": '{"get_invoice": {"description": "Returns one invoice.", "why": "vague"},'
                                    ' "made_up_tool": {"description": "x"}}', "tool_calls": [], "usage": {}}
@@ -208,6 +213,103 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(run["calls"][0]["tool"], "get_invoice")
         self.assertIn("inv_3", run["calls"][0]["output"])
         self.assertEqual(judge(task, run, {t["name"]: t["input_schema"] for t in tools}), (True, None))
+
+
+class RuleTests(unittest.TestCase):
+    def test_free_text_rules(self):
+        self.assertTrue(value_matches("Azure timer trigger in Python", {"contains": ["timer", "python"]}))
+        self.assertFalse(value_matches("Azure timer trigger", {"contains": ["timer", "python"]}))
+        self.assertTrue(value_matches(["a"], {"any": True}))
+        self.assertFalse(value_matches("", {"any": True}))
+        self.assertFalse(value_matches(None, {"contains": ["x"]}))
+
+
+TOOLS = [{"name": "search_invoices", "description": "Searches invoices.",
+          "input_schema": {"properties": {"query": {"type": "string"}}, "required": ["query"]}}]
+
+
+def auto_task(text, rules, example, tool="search_invoices"):
+    return {"task": text, "split": "tuning",
+            "expected_calls": [{"tool": tool, "args": rules, "example_args": example}]}
+
+
+class TaskCheckTests(unittest.TestCase):
+    def test_bad_tasks_are_caught(self):
+        by_name = {t["name"]: t for t in TOOLS}
+        good = auto_task("Find invoices about consulting work.", {"query": {"contains": ["consulting"]}}, {"query": "consulting"})
+        self.assertIsNone(problem_with(good, by_name))
+        cases = {
+            "unknown or blocked tool": auto_task("Refund invoice inv_1 for me.", {}, {}, tool="refund_invoice"),
+            "gives away the tool name": auto_task("Use search invoices for consulting.", {}, {"query": "x"}),
+            "made-up argument": auto_task("Find invoices about consulting work.", {"q": ["x"]}, {"query": "x", "q": "x"}),
+            "misses required": auto_task("Find invoices about consulting work.", {}, {}),
+            "do not pass the rule": auto_task("Find invoices about consulting work.",
+                                              {"query": {"contains": ["consulting"]}}, {"query": "hosting"}),
+        }
+        for expected, task in cases.items():
+            self.assertIn(expected, problem_with(task, by_name))
+
+    def test_renumber_makes_both_splits(self):
+        tasks = renumber([{"split": "tuning"} for _ in range(6)])
+        self.assertEqual([t["id"] for t in tasks][:2], ["a01", "a02"])
+        self.assertEqual({t["split"] for t in tasks}, {"tuning", "heldout"})
+
+    def test_parse_json_from_chatty_reply(self):
+        self.assertEqual(parse_json('Sure!\n```json\n[{"a": 1}]\n```', "["), [{"a": 1}])
+        self.assertIsNone(parse_json("no json here", "["))
+        cut_off = '[{"id": "t1", "task": "a"}, {"id": "t2", "task": "b"}, {"id": "t3", "ta'
+        self.assertEqual([t["id"] for t in parse_json(cut_off, "[")], ["t1", "t2"])
+
+
+class PipelineTests(unittest.TestCase):
+    def test_auto_pipeline_offline(self):
+        """Whole LangGraph pipeline on the practice server: a fake Task Builder writes 4 tasks
+        (1 bad), Task Check test-calls them, the keyword baseline runs them, a report is saved."""
+        from practice_server import server
+
+        tasks_json = json.dumps([
+            {"task": "Show me invoice inv_3 please.", "split": "tuning",
+             "expected_calls": [{"tool": "get_invoice", "args": {"id": ["inv_3"]}, "example_args": {"id": "inv_3"}}]},
+            {"task": "Which customer is called Initech?", "split": "heldout",
+             "expected_calls": [{"tool": "find_customer", "args": {"name": ["Initech"]}, "example_args": {"name": "Initech"}}]},
+            {"task": "Show me invoice inv_999 please.", "split": "tuning",  # does not exist: dry run fails
+             "expected_calls": [{"tool": "get_invoice", "args": {"id": ["inv_999"]}, "example_args": {"id": "inv_999"}}]},
+            {"task": "Book me a flight to Paris.", "split": "heldout", "expected_calls": []},
+            {"task": "Which invoices are overdue right now?", "split": "tuning",
+             "expected_calls": [{"tool": "search_invoices", "args": {"query": {"contains": ["overdue"]}},
+                                 "example_args": {"query": "overdue"}}]},
+        ])
+
+        class FakeBuilderLLM(LLM):
+            def chat(self, model, messages, tools, salt="", max_tokens=None):
+                if model == "fake:builder":
+                    reply = '[{"tool": "list_customers", "args": {}}]' if salt == "explore" else tasks_json
+                    return {"content": reply, "tool_calls": [], "usage": {"input": 0, "output": 0}}
+                return super().chat(model, messages, tools, salt, max_tokens)
+
+        events = []
+        with tempfile.TemporaryDirectory() as tmp:
+            async def go():
+                async with Client(server) as client:
+                    graph = build_graph(FakeBuilderLLM(), client, lambda step, item: events.append(step))
+                    return await graph.ainvoke({
+                        "target": "python src/practice_server.py", "models": ["mock:keyword"], "trials": 1,
+                        "tasks": [], "task_count": 5, "builder_model": "fake:builder", "fixer_model": None})
+
+            import engine.pipeline as pipeline_module
+            old_dir, pipeline_module.RESULTS_DIR = pipeline_module.RESULTS_DIR, Path(tmp)
+            try:
+                final = asyncio.run(go())
+            finally:
+                pipeline_module.RESULTS_DIR = old_dir
+            self.assertEqual(len(final["tasks"]), 4)
+            self.assertEqual([d["reason"][:11] for d in final["dropped"]], ["get_invoice"])
+            self.assertNotIn("refund_invoice", [t["name"] for t in final["tools"]])
+            self.assertEqual(len(final["before_runs"]), 4)
+            report = (Path(final["out_dir"]) / "report.md").read_text(encoding="utf-8")
+            self.assertIn("written by the Task Builder AI", report)
+        self.assertEqual(events[0], "inspect")
+        self.assertIn("report", events)
 
 
 if __name__ == "__main__":
