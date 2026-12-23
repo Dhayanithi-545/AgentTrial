@@ -135,8 +135,12 @@ class LLM:
                     data = json.loads(response.read())
                 break
             except urllib.error.HTTPError as err:
-                detail = err.read().decode(errors="replace")[:300]
+                full = err.read().decode(errors="replace")[:3000]
+                detail = full[:300]
                 retry_after = err.headers.get("Retry-After")
+                if err.code == 429 and ("PerDay" in full or "per day" in full.lower()):
+                    raise QuotaExceeded(f"{provider} model {name}: free daily limit used up. "
+                                        "Try again tomorrow, or use another model, key or provider.")
                 if err.code == 429 and retry_after and retry_after.isdigit() and int(retry_after) > MAX_RETRY_WAIT:
                     minutes = int(retry_after) // 60 + 1
                     raise QuotaExceeded(f"{provider} model {name}: free limit used up. "
