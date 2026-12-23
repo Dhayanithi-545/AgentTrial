@@ -47,7 +47,8 @@ async def run_task(llm, client, model, task, tools, overrides, trial, remote=Fal
                 run["answer"] = reply["content"]
                 return run
             messages.append({"role": "assistant", "content": reply["content"], "tool_calls": [
-                {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"]}}
+                {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"]},
+                 **({"extra_content": c["extra_content"]} if c.get("extra_content") else {})}
                 for c in reply["tool_calls"]]})
             for c in reply["tool_calls"]:
                 try:

@@ -159,8 +159,10 @@ class LLM:
         message = data["choices"][0]["message"]
         usage = data.get("usage") or {}
         self.tokens += usage.get("total_tokens", 0)
+        # extra_content: Gemini 3 puts a "thought signature" here that must be sent back on the next turn.
         calls = [{"id": c.get("id") or f"call_{i}", "name": c["function"]["name"],
-                  "arguments": c["function"].get("arguments") or "{}"}
+                  "arguments": c["function"].get("arguments") or "{}",
+                  **({"extra_content": c["extra_content"]} if c.get("extra_content") else {})}
                  for i, c in enumerate(message.get("tool_calls") or [])]
         return {"content": message.get("content") or "", "tool_calls": calls,
                 "usage": {"input": usage.get("prompt_tokens", 0), "output": usage.get("completion_tokens", 0)}}
