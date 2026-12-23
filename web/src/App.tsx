@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { checkServer, loadScan, startScan, type AiKey, type CheckResult, type View } from "./api";
+import { ApiError, checkServer, loadScan, signIn, startScan, type AiKey, type CheckResult, type View } from "./api";
 import ConnectForm, { type Login } from "./ConnectForm";
 import HowItWorks from "./HowItWorks";
 import RouteMap from "./RouteMap";
@@ -32,6 +32,7 @@ export default function App() {
   const [login, setLogin] = useState<Login>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [canSignIn, setCanSignIn] = useState(false);
 
   async function openScan(id: string) {
     setError(null);
@@ -59,13 +60,25 @@ export default function App() {
   async function onCheck() {
     setBusy(true);
     setError(null);
+    setCanSignIn(false);
     try {
       setStage({ name: "checked", check: await checkServer(url, headers()) });
     } catch (err) {
       setError((err as Error).message);
+      setCanSignIn(err instanceof ApiError && err.oauth);
       setStage({ name: "start" });
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function onSignIn() {
+    setError(null);
+    try {
+      if (await signIn(url)) await onCheck();
+      else setError("Sign-in did not finish. Try again, or add a token instead.");
+    } catch (err) {
+      setError((err as Error).message);
     }
   }
 
@@ -107,6 +120,7 @@ export default function App() {
               <h1 id="intro-title">Can AI agents use your MCP server?</h1>
               <p className="lead">Agents try real tasks on your tools. You see where they fail and why.</p>
               <ConnectForm url={url} onUrl={setUrl} login={login} onLogin={setLogin} busy={busy && stage.name === "start"}
+                onSignIn={canSignIn && stage.name === "start" ? onSignIn : undefined}
                 onSubmit={onCheck} error={stage.name === "start" ? error : null} />
             </div>
             <RouteMap

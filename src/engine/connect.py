@@ -17,11 +17,16 @@ import httpx2
 from mcp import Client, MCPError, StdioServerParameters
 from mcp.client.streamable_http import streamable_http_client
 
-from .settings import CONNECT_TIMEOUT, REMOTE_CALL_GAP, ROOT, ssl_context
+from .settings import CONNECT_TIMEOUT, REMOTE_CALL_GAP, ROOT, TOOL_CALL_TIMEOUT, ssl_context
 
 
 class ConnectError(Exception):
-    """Could not connect. The message says why, in plain words, and what to do."""
+    """Could not connect. The message says why, in plain words, and what to do.
+    oauth=True means the server needs a login and offers OAuth sign-in."""
+
+    def __init__(self, message, oauth=False):
+        super().__init__(message)
+        self.oauth = oauth
 
 
 def is_remote(target):
@@ -40,22 +45,23 @@ def safe_url(target):
     return urlunsplit((parts.scheme, host, parts.path, query, ""))
 
 
-def http_client(headers=None):
+def http_client(headers=None, auth=None):
     # Long read timeout: servers may keep a stream open while a tool runs.
-    return httpx2.AsyncClient(headers=headers or {}, verify=ssl_context(),
+    return httpx2.AsyncClient(headers=headers or {}, auth=auth, verify=ssl_context(),
                               timeout=httpx2.Timeout(CONNECT_TIMEOUT, read=300))
 
 
 @asynccontextmanager
-async def _http_transport(url, headers):
-    async with http_client(headers) as http, streamable_http_client(url, http_client=http) as streams:
+async def _http_transport(url, headers, auth):
+    async with http_client(headers, auth) as http, streamable_http_client(url, http_client=http) as streams:
         yield streams
 
 
-def make_client(target, headers=None):
-    """A URL means a remote server; anything else is a command that starts a local server."""
+def make_client(target, headers=None, auth=None):
+    """A URL means a remote server; anything else is a command that starts a local server.
+    auth: an OAuth sign-in (httpx2.Auth from the MCP SDK) for servers that need one."""
     if is_remote(target):
-        return Client(_http_transport(target, headers))
+        return Client(_http_transport(target, headers, auth))
     parts = shlex.split(target, posix=os.name != "nt")
     if parts[0] in ("python", "python3", "py"):
         parts[0] = sys.executable  # use this virtual env's Python
@@ -63,14 +69,15 @@ def make_client(target, headers=None):
 
 
 @asynccontextmanager
-async def connect(target, headers=None):
+async def connect(target, headers=None, auth=None):
     """Open a connection or raise ConnectError with a clear reason."""
-    client = make_client(target, headers)
+    client = make_client(target, headers, auth)
     try:
         async with asyncio.timeout(CONNECT_TIMEOUT):
             await client.__aenter__()
     except Exception as err:  # noqa: BLE001 - every failure becomes one clear message
-        raise ConnectError(await diagnose(target, headers, err)) from None
+        message, oauth = await diagnose(target, headers, err, signed_in=auth is not None)
+        raise ConnectError(message, oauth) from None
     try:
         yield client
     finally:
@@ -87,31 +94,37 @@ def leaf_errors(err):
     return [err]
 
 
-async def diagnose(target, headers, err):
-    """Turn a failed connection into one plain sentence."""
+async def diagnose(target, headers, err, signed_in=False):
+    """Turn a failed connection into (one plain sentence, whether OAuth sign-in is offered)."""
     leaves = leaf_errors(err)
     kinds = {type(e).__name__ for e in leaves}
     if not is_remote(target):
         if kinds & {"FileNotFoundError", "PermissionError"}:
-            return f"Could not start the local server command: {target}"
-        return f"The local server started but did not speak MCP: {leaves[0]}"
+            return f"Could not start the local server command: {target}", False
+        return f"The local server started but did not speak MCP: {leaves[0]}", False
+    if kinds & {"AuthorizationRequiredError", "AuthorizationFailedError"}:
+        return "The sign-in expired or was refused. Sign in again.", True
+    if "PreRegistrationRequiredError" in kinds:
+        return ("This server only accepts apps it registered in advance, so sign-in from AgentTrial is not possible. "
+                "Use an access token instead."), False
     if "ConnectError" in kinds:
-        return "Could not reach the server. Check the URL and your internet connection."
+        return "Could not reach the server. Check the URL and your internet connection.", False
     if kinds & {"TimeoutError", "ReadTimeout", "ConnectTimeout"}:
-        return f"The server did not answer within {CONNECT_TIMEOUT} seconds."
+        return f"The server did not answer within {CONNECT_TIMEOUT} seconds.", False
     status, auth_header = await probe_status(target, headers)
     if status in (401, 403) or "error=" in auth_header:  # some servers send 400 + error="invalid_token"
-        how = "It supports OAuth sign-in (coming soon); for now use an access token." if "resource_metadata" in auth_header else ""
-        if headers:
-            return f"The server rejected the login details (HTTP {status}). Check the token or header. {how}".strip()
-        return f"This server needs a login (HTTP {status}). Add a token or API key header. {how}".strip()
+        oauth = "resource_metadata" in auth_header and not headers
+        if headers or signed_in:
+            return f"The server rejected the login details (HTTP {status}). Check the token, header or sign-in.", oauth
+        how = "Sign in with the server, or add a token." if oauth else "Add a token or API key header."
+        return f"This server needs a login (HTTP {status}). {how}", oauth
     if status == 404:
-        return "No MCP server at this URL (HTTP 404). Check the path; it often ends in /mcp."
+        return "No MCP server at this URL (HTTP 404). Check the path; it often ends in /mcp.", False
     if status in (405, 406, 415):
-        return f"This URL is not a Streamable HTTP MCP server (HTTP {status}). Old SSE-only servers are not supported."
+        return f"This URL is not a Streamable HTTP MCP server (HTTP {status}). Old SSE-only servers are not supported.", False
     if status and status >= 500:
-        return f"The server had an internal error (HTTP {status}). Try again later."
-    return f"The server did not complete the MCP handshake: {leaves[0]}"
+        return f"The server had an internal error (HTTP {status}). Try again later.", False
+    return f"The server did not complete the MCP handshake: {leaves[0]}", False
 
 
 async def probe_status(url, headers):
@@ -145,9 +158,12 @@ async def call_target(client, name, args, allowed_names, remote):
     if remote:
         await asyncio.sleep(REMOTE_CALL_GAP)
     try:
-        result = await client.call_tool(name, args)
+        async with asyncio.timeout(TOOL_CALL_TIMEOUT):
+            result = await client.call_tool(name, args)
     except MCPError as err:
         return True, f"Protocol error: {err}"
+    except TimeoutError:
+        return True, f"The tool did not answer within {TOOL_CALL_TIMEOUT} seconds."
     if result.structured_content is not None:
         text = json.dumps(result.structured_content)
     else:

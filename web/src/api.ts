@@ -47,16 +47,38 @@ export type ScanEvent =
   | { seq: number; step: string; data: string };
 export type AiKey = { provider: "groq" | "gemini"; key: string };
 
+// An API error; `oauth` means the MCP server needs a login and offers "Sign in with ...".
+export class ApiError extends Error {
+  constructor(message: string, readonly oauth = false) { super(message); }
+}
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(path, { headers: { "Content-Type": "application/json" }, ...init });
+    response = await fetch(path, { headers: { "Content-Type": "application/json" }, credentials: "same-origin", ...init });
   } catch {
-    throw new Error("Could not reach AgentTrial. Check your connection and try again.");
+    throw new ApiError("Could not reach AgentTrial. Check your connection and try again.");
   }
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error ?? body.detail?.[0]?.msg ?? `Request failed (${response.status}).`);
+  if (!response.ok) throw new ApiError(body.error ?? body.detail?.[0]?.msg ?? `Request failed (${response.status}).`, Boolean(body.oauth));
   return body as T;
+}
+
+// Open the MCP server's own sign-in page; resolves true when that window reports success.
+export async function signIn(url: string): Promise<boolean> {
+  const { url: link } = await call<{ url: string }>("/api/oauth/start", { method: "POST", body: JSON.stringify({ url }) });
+  const popup = window.open(link, "agenttrial-signin", "width=520,height=720");
+  if (!popup) throw new ApiError("Your browser blocked the sign-in window. Allow pop-ups for this site and try again.");
+  return new Promise((resolve) => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || typeof event.data?.agenttrialSignIn !== "boolean") return;
+      cleanup();
+      resolve(event.data.agenttrialSignIn);
+    };
+    const timer = window.setInterval(() => { if (popup.closed) { cleanup(); resolve(false); } }, 800);
+    const cleanup = () => { window.removeEventListener("message", onMessage); window.clearInterval(timer); };
+    window.addEventListener("message", onMessage);
+  });
 }
 
 export const checkServer = (url: string, headers: Record<string, string>) =>

@@ -30,6 +30,7 @@ SHARED_MODELS = [m.strip() for m in os.environ.get(
 WEB_TASKS = int(os.environ.get("AGENTTRIAL_WEB_TASKS", "8"))     # small: free AI tiers allow ~100 calls/day/model
 WEB_TRIALS = int(os.environ.get("AGENTTRIAL_WEB_TRIALS", "1"))
 MAX_RUNNING = 2
+MAX_SCAN_SECONDS = 1800  # nothing may hang forever
 KNOWN_ERRORS = (ConnectError, SetupError, QuotaExceeded, EnvError, BudgetExceeded)
 running = asyncio.Semaphore(MAX_RUNNING)
 jobs = {}
@@ -44,9 +45,9 @@ def models_for(keys):
 
 
 class Job:
-    def __init__(self, url, headers, confirmed, keys=None):
+    def __init__(self, url, headers, confirmed, keys=None, auth=None):
         self.id = secrets.token_urlsafe(9)
-        self.url, self.headers, self.confirmed = url, headers, confirmed
+        self.url, self.headers, self.confirmed, self.auth = url, headers, confirmed, auth
         self.keys = dict(keys or {})  # visitor's AI key: memory only, cleared when the scan ends
         self.models = models_for(self.keys)
         self.status, self.error, self.created = "queued", None, time.time()
@@ -68,8 +69,8 @@ class Job:
                 "events": len(self.events), "created": self.created}
 
 
-def start(url, headers, confirmed, keys=None):
-    job = Job(url, headers, confirmed, keys)
+def start(url, headers, confirmed, keys=None, auth=None):
+    job = Job(url, headers, confirmed, keys, auth)
     jobs[job.id] = job
     asyncio.get_running_loop().create_task(run(job))
     return job
@@ -88,17 +89,20 @@ async def run(job):
         job.status = "running"
         await job.emit("status", "running")
         try:
-            final, llm = await run_scan(inputs, job.headers, emit, keys=job.keys)
+            async with asyncio.timeout(MAX_SCAN_SECONDS):
+                final, llm = await run_scan(inputs, job.headers, emit, keys=job.keys, auth=job.auth)
             job.status = "done" if final.get("before_runs") else "stopped"
             job.error = final.get("stop_reason")
             save_view(out_dir, job, final, llm)
         except KNOWN_ERRORS as err:
             job.status, job.error = "failed", str(err)
+        except TimeoutError:
+            job.status, job.error = "failed", f"The scan took longer than {MAX_SCAN_SECONDS // 60} minutes and was stopped."
         except Exception:  # noqa: BLE001 - a visitor must never see a raw Python error
             log.exception("scan %s crashed", job.id)
             job.status, job.error = "failed", "Something went wrong on our side. Please try again later."
         finally:
-            job.headers, job.keys = {}, {}  # forget login details and AI keys as soon as the scan ends
+            job.headers, job.keys, job.auth = {}, {}, None  # forget login details and AI keys when the scan ends
         await asyncio.sleep(0)  # let queued progress events land first
         await job.emit("status", job.status)
 

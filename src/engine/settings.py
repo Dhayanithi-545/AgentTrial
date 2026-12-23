@@ -26,6 +26,7 @@ MAX_LLM_CALLS = 1500     # hard budget per scan (cached calls are free)
 MAX_TOKENS = 3_000_000   # hard token budget per scan
 REMOTE_CALL_GAP = 1.0    # seconds between tool calls on a remote (third-party) server
 CONNECT_TIMEOUT = 30     # seconds to wait for a server to answer "list tools"
+TOOL_CALL_TIMEOUT = 45   # seconds per tool call; a stuck call must not freeze a scan
 
 SYSTEM_PROMPT = (
     "You are an assistant that completes the user's request by calling the available tools. "

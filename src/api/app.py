@@ -9,8 +9,9 @@ import asyncio
 import json
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from mcp.client.oauth import OAuthError
 from pydantic import BaseModel, Field
 
 from engine.connect import ConnectError, connect, list_target_tools, safe_url
@@ -20,7 +21,7 @@ from engine.safety import classify_tool
 from engine.settings import RESULTS_DIR, ROOT, load_env
 
 load_env()
-from . import jobs  # noqa: E402  (reads AGENTTRIAL_WEB_* settings after .env is loaded)
+from . import jobs, oauth  # noqa: E402  (they read AGENTTRIAL_* settings after .env is loaded)
 from .guard import RateLimiter, Rejected, check_url, clean_headers  # noqa: E402
 
 app = FastAPI(title="AgentTrial", docs_url="/api/docs", openapi_url="/api/openapi.json")
@@ -57,7 +58,46 @@ async def rejected(_, err: Rejected):
 
 @app.exception_handler(ConnectError)
 async def connect_failed(_, err: ConnectError):
-    return JSONResponse({"error": str(err)}, status_code=422)
+    return JSONResponse({"error": str(err), "oauth": err.oauth}, status_code=422)
+
+
+def session_of(request: Request):
+    return request.cookies.get(oauth.COOKIE)
+
+
+class SignIn(BaseModel):
+    url: str = Field(max_length=2000)
+
+
+@app.post("/api/oauth/start")
+async def oauth_start(body: SignIn, request: Request):
+    """Return the MCP server's own sign-in link. The browser opens it in a new window."""
+    url = check_url(body.url)
+    check_limit.hit(visitor(request))
+    session_id = session_of(request) or oauth.new_session_id()
+    try:
+        link = await oauth.start(url, session_id)
+    except ValueError as err:
+        raise Rejected(str(err)) from None
+    response = JSONResponse({"url": link})
+    response.set_cookie(oauth.COOKIE, session_id, httponly=True, samesite="lax", max_age=3600,
+                        secure=oauth.PUBLIC_URL.startswith("https://"))
+    return response
+
+
+@app.get("/api/oauth/{issuer_hash}/callback", include_in_schema=False)
+async def oauth_callback(issuer_hash: str, request: Request):
+    """The server's sign-in page sends the browser here. Tell the AgentTrial window, then close."""
+    ok = True
+    try:
+        await oauth.finish(str(request.url), session_of(request) or "none")
+    except (OAuthError, ValueError):
+        ok = False
+    message = "Signed in. You can close this window." if ok else "Sign-in failed. Close this window and try again."
+    page = f"""<!doctype html><meta charset="utf-8"><title>AgentTrial sign-in</title>
+<p style="font-family: monospace; padding: 24px">{message}</p>
+<script>if (window.opener) {{ window.opener.postMessage({{ agenttrialSignIn: {json.dumps(ok)} }}, location.origin); window.close(); }}</script>"""
+    return HTMLResponse(page, status_code=200 if ok else 400)
 
 
 @app.get("/api/health")
@@ -71,7 +111,8 @@ async def check(body: Target, request: Request):
     """Connect, list tools with safety labels, run the Instant Check. Seconds, no AI."""
     url, headers = check_url(body.url), clean_headers(body.headers)
     check_limit.hit(visitor(request))
-    async with connect(url, headers) as client:
+    auth = None if headers else await oauth.signed_in_auth(url, session_of(request))
+    async with connect(url, headers, auth) as client:
         tools = await list_target_tools(client)
     return {"target": safe_url(url), "instant": instant_check(tools),
             "tools": [{"name": t["name"], "description": t["description"], "safety": classify_tool(t),
@@ -87,7 +128,8 @@ async def start_scan(body: ScanRequest, request: Request):
     if keys:
         await check_ai_key(keys)
     (own_key_limit if keys else shared_limit).hit(visitor(request))
-    job = jobs.start(url, headers, body.confirmed_tools, keys)
+    auth = None if headers else await oauth.signed_in_auth(url, session_of(request))
+    job = jobs.start(url, headers, body.confirmed_tools, keys, auth)
     return {"id": job.id}
 
 

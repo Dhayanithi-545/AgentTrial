@@ -185,13 +185,13 @@ def fix_is_better(proof):
     return proof["heldout"]["after"] >= proof["heldout"]["before"] and fixed > broken
 
 
-async def run_scan(inputs, headers=None, emit=lambda step, text: None, keys=None):
+async def run_scan(inputs, headers=None, emit=lambda step, text: None, keys=None, auth=None):
     """Connect, run the whole graph, return (final state, llm). Raises ConnectError / SetupError early.
     keys: a visitor's own AI keys for this scan only ({"groq": "..."}); otherwise .env keys are used."""
     models = inputs["models"] + [m for m in (inputs.get("builder_model"), inputs.get("fixer_model")) if m]
     llm = LLM(keys=keys)
     llm.check(models)
     await asyncio.to_thread(llm.verify_models, models)
-    async with connect(inputs["target"], headers) as client:
+    async with connect(inputs["target"], headers, auth) as client:
         final = await build_graph(llm, client, emit).ainvoke(inputs)
     return final, llm
