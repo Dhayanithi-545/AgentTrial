@@ -4,7 +4,7 @@ import json
 import random
 
 from .connect import call_target
-from .judge import judge
+from .judge import explain, judge
 from .llm import EnvError
 from .settings import MAX_STEPS, SYSTEM_PROMPT
 
@@ -80,6 +80,7 @@ async def run_all(llm, client, models, tasks, tools, overrides, trials, remote, 
             for trial in range(trials):
                 run = await run_task(llm, client, model, task, tools, overrides, trial, remote)
                 run["passed"], run["label"] = judge(task, run, schemas)
+                run["why"] = explain(task, run, run["label"], schemas)
                 results.append(run)
                 progress(run)
         if progress is print_progress:

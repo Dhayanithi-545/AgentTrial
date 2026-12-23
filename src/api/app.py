@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from engine.connect import ConnectError, connect, list_target_tools, safe_url
 from engine.instant_check import instant_check
+from engine.llm import LLM, EnvError, SetupError
 from engine.safety import classify_tool
 from engine.settings import RESULTS_DIR, ROOT, load_env
 
@@ -24,7 +25,8 @@ from .guard import RateLimiter, Rejected, check_url, clean_headers  # noqa: E402
 
 app = FastAPI(title="AgentTrial", docs_url="/api/docs", openapi_url="/api/openapi.json")
 check_limit = RateLimiter(30, 3600, "30 checks per hour")
-scan_limit = RateLimiter(3, 86400, "3 full scans per day")
+shared_limit = RateLimiter(2, 86400, "2 scans per day on our shared free AI key; add your own free key for more")
+own_key_limit = RateLimiter(10, 86400, "10 scans per day")
 FINISHED = {"done", "stopped", "failed"}
 
 
@@ -33,9 +35,15 @@ class Target(BaseModel):
     headers: dict[str, str] = Field(default_factory=dict)
 
 
+class AiKey(BaseModel):
+    provider: str = Field(pattern="^(groq|gemini)$")
+    key: str = Field(min_length=10, max_length=300)
+
+
 class ScanRequest(Target):
     confirmed_tools: list[str] = Field(default_factory=list, max_length=200)
     agree: bool = False  # "I own this server or I am allowed to test it"
+    ai: AiKey | None = None  # the visitor's own free AI key; used for this scan only, never saved
 
 
 def visitor(request: Request):
@@ -54,7 +62,8 @@ async def connect_failed(_, err: ConnectError):
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "models": jobs.WEB_MODELS, "tasks_per_scan": jobs.WEB_TASKS}
+    return {"ok": True, "shared_models": jobs.SHARED_MODELS, "own_key_models": jobs.PROVIDER_MODELS,
+            "tasks_per_scan": jobs.WEB_TASKS}
 
 
 @app.post("/api/check")
@@ -74,9 +83,20 @@ async def start_scan(body: ScanRequest, request: Request):
     if not body.agree:
         raise Rejected("Please confirm you own this server or are allowed to test it.")
     url, headers = check_url(body.url), clean_headers(body.headers)
-    scan_limit.hit(visitor(request))
-    job = jobs.start(url, headers, body.confirmed_tools)
+    keys = {body.ai.provider: body.ai.key.strip()} if body.ai else {}
+    if keys:
+        await check_ai_key(keys)
+    (own_key_limit if keys else shared_limit).hit(visitor(request))
+    job = jobs.start(url, headers, body.confirmed_tools, keys)
     return {"id": job.id}
+
+
+async def check_ai_key(keys):
+    """Try the visitor's key before the scan starts, so a typo fails in seconds, not minutes."""
+    try:
+        await asyncio.to_thread(LLM(keys=keys).verify_models, jobs.models_for(keys))
+    except (SetupError, EnvError) as err:
+        raise Rejected(str(err)) from None
 
 
 @app.get("/api/scans/{job_id}")

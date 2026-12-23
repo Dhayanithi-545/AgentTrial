@@ -81,3 +81,61 @@ def judge(task, run, schemas):
     if any(c["is_error"] for c in tries):
         return False, "UNCLEAR_ERROR"  # got an error back and could not recover
     return False, "BAD_ARGS"
+
+
+def describe_rule(rule):
+    """Plain words for an argument rule, for traces and reports."""
+    if isinstance(rule, dict):
+        if "contains" in rule:
+            return "text mentioning " + " and ".join(f'"{w}"' for w in rule["contains"])
+        return "any value"
+    if not rule:
+        return "any value"
+    if len(rule) == 1:
+        return json.dumps(rule[0])
+    return "one of " + ", ".join(json.dumps(v) for v in rule)
+
+
+def explain(task, run, label, schemas=None):
+    """One sentence a founder can read: why this run passed or failed."""
+    steps = expected_steps(task)
+    wanted = " then ".join(" or ".join(alt["tool"] for alt in step) for step in steps) or "no tool"
+    called = [c["tool"] for c in run["calls"]]
+    if label is None:
+        return "Correctly called no tool." if not steps else f"Called {wanted} with the right inputs."
+    if label == "ENV_ERROR":
+        return "A network or rate-limit problem stopped this run, so it is not counted."
+    if label == "NO_TOOL_USED":
+        return f"Answered without calling a tool. It needed {wanted}."
+    if label == "TOO_MANY_STEPS":
+        return f"Used {run['steps']} steps without finishing. It needed {wanted}."
+    if label == "WRONG_TOOL":
+        if not steps:
+            return f"Should have called no tool, but called {', '.join(called)}."
+        return f"Needed {wanted}, but called {', '.join(called) or 'nothing'}."
+    if label == "UNCLEAR_ERROR":
+        failed = next((c for c in run["calls"] if c["is_error"]), None)
+        message = (failed or {}).get("output", "")[:90].replace("\n", " ")
+        return f"Called {failed['tool'] if failed else wanted}, got an error ({message}) and did not recover."
+    if label == "BAD_ARGS":
+        return bad_args_reason(steps, run, schemas or {}) or f"Called {wanted}, but with wrong inputs."
+    return label
+
+
+def bad_args_reason(steps, run, schemas):
+    """Find the first argument that broke its rule."""
+    alts = {alt["tool"]: alt for step in steps for alt in step}
+    for call in run["calls"]:
+        alt = alts.get(call["tool"])
+        if not alt:
+            continue
+        made_up = set(call["args"]) - set(schemas.get(call["tool"], {}).get("properties", {}))
+        if schemas and made_up:
+            return f"Called {call['tool']} with an input that does not exist: {sorted(made_up)[0]}."
+        for name, rule in alt["args"].items():
+            if name not in call["args"]:
+                return f"Called {call['tool']} without the input {name} (needed {describe_rule(rule)})."
+            if not value_matches(call["args"][name], rule):
+                return (f"Called {call['tool']} with {name} = {json.dumps(call['args'][name])[:60]}, "
+                        f"but it needed {describe_rule(rule)}.")
+    return None

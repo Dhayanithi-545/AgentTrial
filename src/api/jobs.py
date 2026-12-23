@@ -14,12 +14,19 @@ import secrets
 import time
 
 from engine.connect import ConnectError, safe_url
+from engine.judge import describe_rule, expected_steps
 from engine.llm import BudgetExceeded, EnvError, QuotaExceeded, SetupError
 from engine.pipeline import run_scan, summaries
-from engine.settings import DEFAULT_MODELS, RESULTS_DIR
+from engine.settings import RESULTS_DIR
 
 log = logging.getLogger("agenttrial.jobs")
-WEB_MODELS = [m.strip() for m in os.environ.get("AGENTTRIAL_WEB_MODELS", DEFAULT_MODELS).split(",") if m.strip()]
+# Models per provider, checked 2026-12-23 (they must support tool calling on a free key).
+PROVIDER_MODELS = {
+    "groq": ["groq:openai/gpt-oss-20b", "groq:qwen/qwen3.8-27b"],
+    "gemini": ["gemini:gemini-3.5-flash-lite", "gemini:gemini-3-flash-preview"],
+}
+SHARED_MODELS = [m.strip() for m in os.environ.get(
+    "AGENTTRIAL_WEB_MODELS", "groq:openai/gpt-oss-20b,gemini:gemini-3.5-flash-lite").split(",") if m.strip()]
 WEB_TASKS = int(os.environ.get("AGENTTRIAL_WEB_TASKS", "8"))     # small: free AI tiers allow ~100 calls/day/model
 WEB_TRIALS = int(os.environ.get("AGENTTRIAL_WEB_TRIALS", "1"))
 MAX_RUNNING = 2
@@ -28,17 +35,29 @@ running = asyncio.Semaphore(MAX_RUNNING)
 jobs = {}
 
 
+def models_for(keys):
+    """A visitor's own key runs that provider's models; no key runs the shared models."""
+    if keys:
+        provider = next(iter(keys))
+        return PROVIDER_MODELS[provider]
+    return SHARED_MODELS
+
+
 class Job:
-    def __init__(self, url, headers, confirmed):
+    def __init__(self, url, headers, confirmed, keys=None):
         self.id = secrets.token_urlsafe(9)
         self.url, self.headers, self.confirmed = url, headers, confirmed
+        self.keys = dict(keys or {})  # visitor's AI key: memory only, cleared when the scan ends
+        self.models = models_for(self.keys)
         self.status, self.error, self.created = "queued", None, time.time()
         self.events = []
         self.changed = asyncio.Condition()
 
     async def emit(self, step, item):
         if step == "run":
-            item = {"model": item["model"], "task_id": item["task_id"], "passed": item["passed"], "label": item["label"]}
+            item = compact_run(item, None)
+        elif step == "tasks":
+            item = [task_view(t) for t in item]
         event = {"seq": len(self.events), "step": step, "data": item}
         async with self.changed:
             self.events.append(event)
@@ -49,8 +68,8 @@ class Job:
                 "events": len(self.events), "created": self.created}
 
 
-def start(url, headers, confirmed):
-    job = Job(url, headers, confirmed)
+def start(url, headers, confirmed, keys=None):
+    job = Job(url, headers, confirmed, keys)
     jobs[job.id] = job
     asyncio.get_running_loop().create_task(run(job))
     return job
@@ -61,14 +80,15 @@ async def run(job):
     # The pipeline calls emit() from normal code, so we schedule the async version.
     emit = lambda step, item: loop.create_task(job.emit(step, item))  # noqa: E731
     out_dir = RESULTS_DIR / job.id
-    inputs = {"target": job.url, "models": WEB_MODELS, "trials": WEB_TRIALS, "confirmed": job.confirmed,
-              "allow_write": False, "tasks": [], "task_count": WEB_TASKS, "builder_model": WEB_MODELS[0],
-              "fixer_model": WEB_MODELS[0], "out_dir": str(out_dir)}
+    builder = job.models[-1] if not job.keys else job.models[0]  # shared: Gemini writes tasks, saving Groq calls
+    inputs = {"target": job.url, "models": job.models, "trials": WEB_TRIALS, "confirmed": job.confirmed,
+              "allow_write": False, "tasks": [], "task_count": WEB_TASKS, "builder_model": builder,
+              "fixer_model": builder, "out_dir": str(out_dir)}
     async with running:
         job.status = "running"
         await job.emit("status", "running")
         try:
-            final, llm = await run_scan(inputs, job.headers, emit)
+            final, llm = await run_scan(inputs, job.headers, emit, keys=job.keys)
             job.status = "done" if final.get("before_runs") else "stopped"
             job.error = final.get("stop_reason")
             save_view(out_dir, job, final, llm)
@@ -78,7 +98,7 @@ async def run(job):
             log.exception("scan %s crashed", job.id)
             job.status, job.error = "failed", "Something went wrong on our side. Please try again later."
         finally:
-            job.headers = {}  # forget login details as soon as the scan ends
+            job.headers, job.keys = {}, {}  # forget login details and AI keys as soon as the scan ends
         await asyncio.sleep(0)  # let queued progress events land first
         await job.emit("status", job.status)
 
@@ -86,13 +106,10 @@ async def run(job):
 def save_view(out_dir, job, final, llm):
     """Everything the results page needs, in one JSON file."""
     view = {"id": job.id, "target": safe_url(job.url), "status": job.status, "stop_reason": final.get("stop_reason"),
-            "models": WEB_MODELS, "trials": WEB_TRIALS, "instant": final.get("instant"),
+            "models": job.models, "trials": WEB_TRIALS, "instant": final.get("instant"), "own_key": bool(job.keys),
             "tools": [{"name": t["name"], "description": t["description"]} for t in final.get("all_tools", [])],
             "tested_tools": [t["name"] for t in final.get("tools", [])],
-            "tasks": [{"id": t["id"], "split": t["split"], "task": t["task"],
-                       "expected": [alt["tool"] for step in t["expected_calls"]
-                                    for alt in (step if isinstance(step, list) else [step])]}
-                      for t in final.get("tasks", [])],
+            "tasks": [task_view(t) for t in final.get("tasks", [])],
             "dropped": final.get("dropped", []), "fixes": final.get("fixes", {}),
             "runs": [compact_run(r, "before") for r in final.get("before_runs", [])]
                     + [compact_run(r, "after") for r in final.get("after_runs", [])],
@@ -104,10 +121,21 @@ def save_view(out_dir, job, final, llm):
 
 
 def compact_run(run, phase):
+    """A run for the browser: every call with a short output, and the judge's reason."""
     return {"phase": phase, "task_id": run["task_id"], "model": run["model"], "trial": run["trial"],
-            "passed": run["passed"], "label": run["label"], "steps": run["steps"],
-            "calls": [{"tool": c["tool"], "args": c["args"], "is_error": c["is_error"]} for c in run["calls"]],
+            "passed": run["passed"], "label": run["label"], "why": run.get("why", ""), "steps": run["steps"],
+            "calls": [{"tool": c["tool"], "args": c["args"], "is_error": c["is_error"], "output": c["output"][:300]}
+                      for c in run["calls"]],
             "answer": (run.get("answer") or "")[:400]}
+
+
+def task_view(task):
+    """A task for the browser: the request and the expected calls with their rules in plain words."""
+    steps = expected_steps(task)
+    return {"id": task["id"], "split": task["split"], "task": task["task"],
+            "expected": [alt["tool"] for step in steps for alt in step],
+            "steps": [[{"tool": alt["tool"], "args": {k: describe_rule(v) for k, v in alt["args"].items()}}
+                       for alt in step] for step in steps]}
 
 
 def load_view(job_id):
