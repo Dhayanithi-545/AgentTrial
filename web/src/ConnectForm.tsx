@@ -8,9 +8,12 @@ type Props = {
   url: string; onUrl: (url: string) => void;
   login: Login; onLogin: (login: Login) => void;
   busy: boolean; error: string | null; onSubmit: () => void;
+  onSignIn?: () => void; // shown when the server needs a login and offers OAuth sign-in
 };
 
-export default function ConnectForm({ url, onUrl, login, onLogin, busy, error, onSubmit }: Props) {
+const hostOf = (url: string) => { try { return new URL(url).host; } catch { return "the server"; } };
+
+export default function ConnectForm({ url, onUrl, login, onLogin, busy, error, onSubmit, onSignIn }: Props) {
   function submit(event: FormEvent) {
     event.preventDefault();
     onSubmit();
@@ -34,6 +37,12 @@ export default function ConnectForm({ url, onUrl, login, onLogin, busy, error, o
         <p id="server-url-help" className={error ? "help help--error" : "help"} role={error ? "alert" : undefined}>
           {error ?? "A public Streamable HTTP link, usually ending in /mcp."}
         </p>
+        {onSignIn ? (
+          <div className="signin">
+            <button type="button" className="btn" onClick={onSignIn}>Sign in with {hostOf(url)}</button>
+            <span className="help">Opens the server's own sign-in page. The token stays in memory for this visit only.</span>
+          </div>
+        ) : null}
       </div>
 
       <p className="examples">

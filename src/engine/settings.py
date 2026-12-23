@@ -18,7 +18,7 @@ PROVIDERS = {
 }
 # Model names change often: check the provider's model list before a real scan.
 # Checked 2026-12-22 with the provider's /models list (Llama 3.3 70B was retired on Groq).
-DEFAULT_MODELS = "groq:openai/gpt-oss-120b,groq:qwen/qwen3.8-27b"
+DEFAULT_MODELS = "gemini:gemini-3.5-flash-lite,groq:openai/gpt-oss-20b"
 DEFAULT_TARGET = "python src/practice_server.py"
 
 MAX_STEPS = 8            # model turns per task; more = TOO_MANY_STEPS
@@ -26,6 +26,7 @@ MAX_LLM_CALLS = 1500     # hard budget per scan (cached calls are free)
 MAX_TOKENS = 3_000_000   # hard token budget per scan
 REMOTE_CALL_GAP = 1.0    # seconds between tool calls on a remote (third-party) server
 CONNECT_TIMEOUT = 30     # seconds to wait for a server to answer "list tools"
+TOOL_CALL_TIMEOUT = 45   # seconds per tool call; a stuck call must not freeze a scan
 
 SYSTEM_PROMPT = (
     "You are an assistant that completes the user's request by calling the available tools. "

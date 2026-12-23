@@ -23,6 +23,7 @@ from pathlib import Path
 from engine.instant_check import instant_check
 from engine.connect import ConnectError, connect, is_remote, list_target_tools, safe_url
 from engine.llm import BudgetExceeded, EnvError, QuotaExceeded, SetupError
+from engine.benchmark import run_benchmark
 from engine.pipeline import run_scan, summaries
 from engine.report import score_line
 from engine.safety import classify_tool
@@ -147,6 +148,14 @@ async def cmd_auto(args):
     await run_and_print(args, [])
 
 
+async def cmd_bench(args):
+    """Auto-scan every reviewed target and write one anonymized summary table."""
+    targets = json.loads(Path(args.targets).read_text(encoding="utf-8"))
+    models = [m.strip() for m in args.models.split(",") if m.strip()]
+    out, rows = await run_benchmark(targets, models, args.count, args.trials, Printer())
+    print(f"\nBenchmark of {len(rows)} servers: {out / 'benchmark.md'}")
+
+
 def add_target_options(parser):
     parser.add_argument("--target", default=DEFAULT_TARGET, help="server command or https URL")
     parser.add_argument("--token-env", help="env var holding a bearer token for the server")
@@ -178,6 +187,11 @@ def build_parser():
     add_target_options(scan)
     add_run_options(scan, trials=3)
     scan.add_argument("--tasks", default=str(ROOT / "data" / "tasks.json"))
+    bench = sub.add_parser("bench", help="auto-scan every reviewed public target; anonymized summary")
+    bench.add_argument("--targets", default=str(ROOT / "data" / "benchmark_targets.json"))
+    bench.add_argument("--models", default=DEFAULT_MODELS)
+    bench.add_argument("--count", type=int, default=8)
+    bench.add_argument("--trials", type=int, default=1)
     return parser
 
 
@@ -185,7 +199,7 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to an older encoding
     load_env()
     args = build_parser().parse_args()
-    commands = {"tools": cmd_tools, "check": cmd_check, "auto": cmd_auto, "scan": cmd_scan}
+    commands = {"tools": cmd_tools, "check": cmd_check, "auto": cmd_auto, "scan": cmd_scan, "bench": cmd_bench}
     try:
         asyncio.run(commands[args.command](args))
     except (ConnectError, SetupError, BudgetExceeded, EnvError, QuotaExceeded) as err:

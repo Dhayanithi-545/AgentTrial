@@ -104,6 +104,11 @@ Made by Claude while you were away. Change any of them; each says when to revisi
 | 12-22 | Research folders (your request) | private; public | `reports/`, `research_notes/` pushed to GitHub (checked: no secrets) | You asked to publish them | — |
 | 12-22 | LangChain part | add langchain-openai model wrapper; only langchain-core (comes with LangGraph) | Only `langgraph` (+ `langchain-core`) | Our `llm.py` already has cache, rate limit, budget; a second model layer would duplicate it | We need LangChain tools/agents |
 | 12-22 | Free-text argument rules | exact only; contains words; AI judge | `{"contains": [...]}` and `{"any": true}` rules, still checked by fixed code | Search queries can't match exactly; judge must stay repeatable | — |
+| 12-23 | Who pays AI calls (your update: "I can't afford keys") | shared only; visitor key only; both | Both: visitor's own free Groq/Gemini key (checked first, memory only) or shared free key (2/day) | Free tiers are ~100 calls/day per model; a scan needs ~60 | — |
+| 12-23 | Server sign-in | tokens only; OAuth with stored tokens; OAuth in memory | MCP SDK `OAuthApp`, in-memory store, anonymous session cookie | No accounts; nothing secret on disk | You add accounts |
+| 12-23 | Frontend look | dealt themes | Hallmark theme Wayfind (light, Chivo Mono self-hosted, ink borders) | A live departures board fits a live scan; self-hosted font avoids a Google call per visitor | — |
+| 12-23 | Time limits | none; per call; per scan | 45 s per tool call, 30 min per web scan | A hung tool call froze a real scan | — |
+| 12-23 | Deploy | many services; one container | One Docker container, one worker | Jobs and sign-ins live in memory | Traffic needs more than one worker |
 | 12-22 | Judge stays rules | — | LangGraph agents never decide pass/fail | Pass/fail must be repeatable and trusted | — |
 
 ## Glossary

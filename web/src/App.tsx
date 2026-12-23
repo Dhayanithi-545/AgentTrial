@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
-import { checkServer, loadScan, startScan, type CheckResult, type View } from "./api";
+import { ApiError, checkServer, loadScan, signIn, startScan, type AiKey, type CheckResult, type View } from "./api";
 import ConnectForm, { type Login } from "./ConnectForm";
+import HowItWorks from "./HowItWorks";
+import RouteMap from "./RouteMap";
+
+const EXAMPLE_TOOLS = ["search_docs", "fetch_page", "list_versions", "get_example"];
 import ToolCheck from "./ToolCheck";
 import LiveScan from "./LiveScan";
 import Report from "./Report";
@@ -28,6 +32,7 @@ export default function App() {
   const [login, setLogin] = useState<Login>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [canSignIn, setCanSignIn] = useState(false);
 
   async function openScan(id: string) {
     setError(null);
@@ -55,21 +60,33 @@ export default function App() {
   async function onCheck() {
     setBusy(true);
     setError(null);
+    setCanSignIn(false);
     try {
       setStage({ name: "checked", check: await checkServer(url, headers()) });
     } catch (err) {
       setError((err as Error).message);
+      setCanSignIn(err instanceof ApiError && err.oauth);
       setStage({ name: "start" });
     } finally {
       setBusy(false);
     }
   }
 
-  async function onScan(confirmed: string[]) {
+  async function onSignIn() {
+    setError(null);
+    try {
+      if (await signIn(url)) await onCheck();
+      else setError("Sign-in did not finish. Try again, or add a token instead.");
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function onScan(confirmed: string[], ai: AiKey | null) {
     setBusy(true);
     setError(null);
     try {
-      const { id } = await startScan(url, headers(), confirmed);
+      const { id } = await startScan(url, headers(), confirmed, ai);
       setScanInUrl(id);
       setStage({ name: "scanning", id });
     } catch (err) {
@@ -98,13 +115,20 @@ export default function App() {
 
       <main className="container page">
         {stage.name === "scanning" || stage.name === "report" ? null : (
-          <section className="intro" aria-labelledby="intro-title">
-            <h1 id="intro-title">Can AI agents use your MCP server?</h1>
-            <p className="lead">Agents try real tasks on your tools. You see where they fail and why.</p>
-            <ConnectForm url={url} onUrl={setUrl} login={login} onLogin={setLogin} busy={busy && stage.name === "start"}
-              onSubmit={onCheck} error={stage.name === "start" ? error : null} />
+          <section className="intro signal-grid" aria-labelledby="intro-title">
+            <div className="intro__text">
+              <h1 id="intro-title">Can AI agents use your MCP server?</h1>
+              <p className="lead">Agents try real tasks on your tools. You see where they fail and why.</p>
+              <ConnectForm url={url} onUrl={setUrl} login={login} onLogin={setLogin} busy={busy && stage.name === "start"}
+                onSignIn={canSignIn && stage.name === "start" ? onSignIn : undefined}
+                onSubmit={onCheck} error={stage.name === "start" ? error : null} />
+            </div>
+            <RouteMap
+              tools={stage.name === "checked" ? stage.check.tools.map((t) => t.name) : EXAMPLE_TOOLS}
+              caption={stage.name === "checked" ? "Your server's tools." : "An example route. Your own tools appear here after the check."} />
           </section>
         )}
+        {stage.name === "start" && !busy ? <HowItWorks /> : null}
 
         {busy && stage.name === "start" ? <ToolCheck.Skeleton /> : null}
         {stage.name === "checked" ? (

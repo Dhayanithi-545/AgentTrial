@@ -1,22 +1,23 @@
 import { useState } from "react";
-import { pct, type Run, type Summary, type View } from "./api";
-
-const LABELS: Record<string, string> = {
-  WRONG_TOOL: "Picked the wrong tool",
-  BAD_ARGS: "Right tool, wrong inputs",
-  NO_TOOL_USED: "Answered without calling a tool",
-  UNCLEAR_ERROR: "Got an error and could not recover",
-  TOO_MANY_STEPS: "Went in circles",
-};
+import { pct, shortModel as short, type Run, type Summary, type View } from "./api";
+import TracePanel, { LABELS } from "./TracePanel";
 
 const score = (s: Summary) => `${s.passed} of ${s.judged}`;
 const range = (s: Summary) => `likely ${Math.round(s.range[0] * 100)} to ${Math.round(s.range[1] * 100)}%`;
-const short = (model: string) => model.split(":").pop() ?? model;
 
 export default function Report({ view, onNew }: { view: View; onNew: () => void }) {
   const [copied, setCopied] = useState(false);
   const host = new URL(view.target).host;
   const s = view.scores;
+  const firstFailed = view.runs.find((r) => !r.passed)?.task_id ?? view.tasks[0]?.id;
+  const [taskId, setTaskId] = useState<string | undefined>(firstFailed);
+  const [runIndex, setRunIndex] = useState(0);
+  const taskRuns = view.runs.filter((r) => r.task_id === taskId);
+  const pick = (id: string) => {
+    setTaskId(id);
+    const runs = view.runs.filter((r) => r.task_id === id);
+    setRunIndex(Math.max(0, runs.findIndex((r) => !r.passed)));
+  };
 
   async function copyLink() {
     try {
@@ -40,17 +41,25 @@ export default function Report({ view, onNew }: { view: View; onNew: () => void 
 
       {!s ? (
         <p className="alert" role="status">The scan stopped before agents ran: {view.stop_reason ?? "no reason given"}.</p>
-      ) : (
-        <>
-          <Headline view={view} />
-          <Models view={view} />
-          <Failures before={s.before.all} />
-          <Fixes view={view} />
-          <Tasks view={view} />
-        </>
-      )}
-      <Grades view={view} />
-      <Caveats view={view} />
+      ) : <Headline view={view} />}
+      <div className="with-trace">
+        <div className="with-trace__main">
+          {s ? (
+            <>
+              <Tasks view={view} selected={taskId} onPick={pick} />
+              <Failures before={s.before.all} />
+              <Models view={view} />
+              <Fixes view={view} />
+            </>
+          ) : null}
+          <Grades view={view} />
+          <Caveats view={view} />
+        </div>
+        {s ? (
+          <TracePanel task={view.tasks.find((t) => t.id === taskId)} runs={taskRuns}
+            selected={runIndex} onSelect={setRunIndex} />
+        ) : null}
+      </div>
     </article>
   );
 }
@@ -191,32 +200,38 @@ function outcome(runs: Run[]) {
   return passed ? `${passed}/${runs.length}` : `Fail: ${LABELS[label ?? ""] ?? label ?? "unknown"}`;
 }
 
-function Tasks({ view }: { view: View }) {
-  const models = view.models;
+function Tasks({ view, selected, onPick }: { view: View; selected?: string; onPick: (id: string) => void }) {
   return (
     <section aria-labelledby="tasks-title">
       <h2 id="tasks-title">Every task</h2>
-      <p className="muted">Written by AI from your tools and checked by calling them. Held-out tasks were hidden from the fixer.</p>
-      <div className="table-wrap">
-        <table className="tasks">
-          <thead><tr><th scope="col">Request</th><th scope="col">Expected tool</th>
-            {models.map((m) => <th scope="col" key={m}>{short(m)}</th>)}</tr></thead>
-          <tbody>
-            {view.tasks.map((task) => (
-              <tr key={task.id}>
-                <th scope="row" className="task-text">{task.task}{task.split === "heldout" ? <span className="tag">held-out</span> : null}</th>
-                <td><code>{task.expected.join(" then ") || "none"}</code></td>
-                {models.map((m) => {
-                  const mine = view.runs.filter((r) => r.task_id === task.id && r.model === m);
-                  const before = outcome(mine.filter((r) => r.phase === "before"));
-                  const after = outcome(mine.filter((r) => r.phase === "after"));
-                  return <td key={m}>{before}{after && after !== before ? <span className="muted"> then {after}</span> : null}</td>;
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <p className="muted">Written by AI from your tools and checked by calling them. Pick one to trace it.</p>
+      <ul className="tasklist">
+        {view.tasks.map((task) => {
+          const mine = view.runs.filter((r) => r.task_id === task.id);
+          const failed = mine.some((r) => !r.passed);
+          return (
+            <li key={task.id}>
+              <button type="button" className={failed ? "taskrow taskrow--fail" : "taskrow"} aria-pressed={task.id === selected}
+                onClick={() => onPick(task.id)}>
+                <span className="taskrow__text">{task.task}</span>
+                <span className="taskrow__meta">
+                  <code>{task.expected.join(" then ") || "no tool"}</code>
+                  {task.split === "heldout" ? <span className="tag">held-out</span> : null}
+                </span>
+                <span className="taskrow__results">
+                  {view.models.map((m) => {
+                    const before = outcome(mine.filter((r) => r.model === m && r.phase === "before"));
+                    const after = outcome(mine.filter((r) => r.model === m && r.phase === "after"));
+                    return (
+                      <span key={m}>{short(m)}: {before}{after && after !== before ? `, then ${after}` : ""}</span>
+                    );
+                  })}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }

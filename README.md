@@ -88,9 +88,25 @@ For frontend work: run the API on port 8000, then `cd web && npm run dev` (Vite 
 API (also at `/api/docs`): `POST /api/check` (tools + Instant Check, no AI), `POST /api/scans` (start a full scan),
 `GET /api/scans/{id}/events` (live progress), `GET /api/scans/{id}` (results), `GET /api/scans/{id}/report.md`.
 
-Web settings (optional, in `.env`): `AGENTTRIAL_WEB_MODELS`, `AGENTTRIAL_WEB_TASKS` (default 8), `AGENTTRIAL_WEB_TRIALS` (default 1).
-Only public `https` links are accepted; private and internal addresses are blocked. Login headers are kept in memory only for that scan.
-Limits per visitor: 30 checks per hour, 3 full scans per day, 2 scans running at once.
+Web settings (optional, in `.env`, see `.env.example`): `AGENTTRIAL_PUBLIC_URL`, `AGENTTRIAL_WEB_MODELS`,
+`AGENTTRIAL_WEB_TASKS` (default 8), `AGENTTRIAL_WEB_TRIALS` (default 1).
+
+- Only public `https` links are accepted; private and internal addresses are blocked.
+- Server logins: a token/header, or **Sign in with the server** (OAuth) when it offers it. Kept in memory only.
+- AI: visitors use our shared free key (2 scans per day) or paste **their own free Groq or Gemini key**
+  (checked first, used for that scan only, never saved; 10 scans per day).
+- Limits: 30 checks per hour per visitor, 2 scans running at once, 45 s per tool call, 30 min per scan.
+
+## Deploy (one container)
+
+```bash
+docker build -t agenttrial .
+docker run -p 8000:8000 --env-file .env -e AGENTTRIAL_PUBLIC_URL=https://your-domain agenttrial
+```
+
+Run **one** worker: scans, live progress and sign-ins live in memory. Reports are saved in `results/`
+(mount it as a volume to keep them). Any host that runs a Docker container works (Render, Fly.io, Railway, a VPS).
+Put it behind HTTPS: OAuth sign-in needs an https `AGENTTRIAL_PUBLIC_URL` in production.
 
 ## Safety
 

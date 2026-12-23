@@ -92,6 +92,7 @@ def build_graph(llm, client, emit):
         emit("check_tasks", "Task Check is test-calling every task...")
         kept, dropped = await check_tasks(state["tasks"], state["tools"], client, remote_of(state))
         emit("check_tasks", f"{len(kept)} tasks kept, {len(dropped)} dropped")
+        emit("tasks", kept)
         for d in dropped:
             emit("check_tasks", f"  dropped: {d['reason']} | {d['task'][:70]}")
         update: dict[str, Any] = {"tasks": kept, "dropped": dropped}
@@ -184,12 +185,13 @@ def fix_is_better(proof):
     return proof["heldout"]["after"] >= proof["heldout"]["before"] and fixed > broken
 
 
-async def run_scan(inputs, headers=None, emit=lambda step, text: None):
-    """Connect, run the whole graph, return (final state, llm). Raises ConnectError / SetupError early."""
+async def run_scan(inputs, headers=None, emit=lambda step, text: None, keys=None, auth=None):
+    """Connect, run the whole graph, return (final state, llm). Raises ConnectError / SetupError early.
+    keys: a visitor's own AI keys for this scan only ({"groq": "..."}); otherwise .env keys are used."""
     models = inputs["models"] + [m for m in (inputs.get("builder_model"), inputs.get("fixer_model")) if m]
-    LLM.check(models)
-    llm = LLM()
+    llm = LLM(keys=keys)
+    llm.check(models)
     await asyncio.to_thread(llm.verify_models, models)
-    async with connect(inputs["target"], headers) as client:
+    async with connect(inputs["target"], headers, auth) as client:
         final = await build_graph(llm, client, emit).ainvoke(inputs)
     return final, llm

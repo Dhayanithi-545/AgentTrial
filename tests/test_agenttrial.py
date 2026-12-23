@@ -315,6 +315,23 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("report", events)
 
 
+class ExplainTests(unittest.TestCase):
+    def test_every_label_gets_a_plain_reason(self):
+        from engine.judge import explain
+        task = {"expected_calls": [{"tool": "get_invoice", "args": {"id": ["inv_3"]}}]}
+        cases = [
+            (run_with([{"tool": "get_invoice", "args": {"id": "inv_3"}}]), None, "Called get_invoice with the right inputs."),
+            (run_with([{"tool": "search_invoices", "args": {"query": "3"}}]), "WRONG_TOOL", "Needed get_invoice, but called search_invoices."),
+            (run_with([{"tool": "get_invoice", "args": {"id": "inv_9"}}]), "BAD_ARGS",
+             'Called get_invoice with id = "inv_9", but it needed "inv_3".'),
+            (run_with([]), "NO_TOOL_USED", "Answered without calling a tool. It needed get_invoice."),
+        ]
+        for run, label, expected in cases:
+            self.assertEqual(explain(task, run, label, SCHEMAS), expected)
+        self.assertEqual(explain({"expected_calls": []}, run_with([{"tool": "get_invoice", "args": {}}]), "WRONG_TOOL"),
+                         "Should have called no tool, but called get_invoice.")
+
+
 class VerdictTests(unittest.TestCase):
     def test_fix_must_help_not_only_keep_held_out(self):
         from engine.pipeline import fix_is_better

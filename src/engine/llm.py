@@ -32,24 +32,32 @@ class SetupError(Exception):
 
 
 class LLM:
-    def __init__(self, max_calls=MAX_LLM_CALLS, max_tokens=MAX_TOKENS):
+    def __init__(self, max_calls=MAX_LLM_CALLS, max_tokens=MAX_TOKENS, keys=None):
+        """keys: {"groq": "..."} from a web visitor, used for this scan only (memory, never saved).
+        Without one, the key comes from the environment (.env)."""
         self.calls = 0
         self.tokens = 0
         self.max_calls, self.max_tokens = max_calls, max_tokens
+        self.keys = dict(keys or {})
         self.last_call = {}
         self.ssl = ssl_context()
 
-    @staticmethod
-    def check(models):
+    def key_for(self, provider):
+        return self.keys.get(provider) or os.environ.get(PROVIDERS[provider]["key"])
+
+    def where_key(self, provider):
+        return "your API key" if provider in self.keys else f"{PROVIDERS[provider]['key']} in .env"
+
+    def check(self, models):
         """Fail early, before any work, if a provider is unknown or its key is missing."""
         for model in models:
             provider = model.partition(":")[0]
             if provider == "mock":
                 continue
             if provider not in PROVIDERS:
-                raise SystemExit(f"Unknown provider '{provider}'. Use one of: {', '.join(PROVIDERS)}, mock")
-            if not os.environ.get(PROVIDERS[provider]["key"]):
-                raise SystemExit(f"Missing {PROVIDERS[provider]['key']}. Add it to .env (see .env.example).")
+                raise SetupError(f"Unknown provider '{provider}'. Use one of: {', '.join(PROVIDERS)}, mock")
+            if not self.key_for(provider):
+                raise SetupError(f"Missing an API key for {provider}. Add {PROVIDERS[provider]['key']} to .env.")
 
     def verify_models(self, models):
         """Ask each provider which models exist, so a retired name fails at once with a clear list."""
@@ -65,15 +73,14 @@ class LLM:
         cfg = PROVIDERS[provider]
         request = urllib.request.Request(
             cfg["url"].replace("/chat/completions", "/models"),
-            headers={"Authorization": f"Bearer {os.environ.get(cfg['key'])}", "User-Agent": "agenttrial/0.2"})
+            headers={"Authorization": f"Bearer {self.key_for(provider)}", "User-Agent": "agenttrial/0.2"})
         for attempt in range(3):
             try:
                 with urllib.request.urlopen(request, timeout=30, context=self.ssl) as response:
                     return {m["id"].removeprefix("models/") for m in json.loads(response.read())["data"]}
             except urllib.error.HTTPError as err:
-                if err.code in (401, 403):
-                    raise SetupError(f"{provider} rejected the API key ({err.code}). "
-                                     f"Create a new key and put it in .env as {cfg['key']}.")
+                if err.code in (400, 401, 403):
+                    raise SetupError(f"{provider} rejected {self.where_key(provider)} ({err.code}). Check the key.")
                 return None  # cannot check; the scan itself will report problems
             except (urllib.error.URLError, TimeoutError) as err:
                 if attempt == 2:
@@ -106,7 +113,6 @@ class LLM:
     def _call_provider(self, provider, name, messages, tools, max_tokens=None):
         self.check([f"{provider}:{name}"])
         cfg = PROVIDERS[provider]
-        api_key = os.environ.get(cfg["key"])
         if self.calls >= self.max_calls or self.tokens >= self.max_tokens:
             raise BudgetExceeded(f"Budget reached: {self.calls} calls, {self.tokens} tokens.")
 
@@ -122,8 +128,8 @@ class LLM:
             self.last_call[provider] = time.time()
             request = urllib.request.Request(
                 cfg["url"], data=json.dumps(body).encode(), method="POST",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
-                         "User-Agent": "agenttrial/0.1"})
+                headers={"Authorization": f"Bearer {self.key_for(provider)}", "Content-Type": "application/json",
+                         "User-Agent": "agenttrial/0.2"})
             try:
                 with urllib.request.urlopen(request, timeout=90, context=self.ssl) as response:
                     data = json.loads(response.read())
@@ -133,13 +139,15 @@ class LLM:
                 retry_after = err.headers.get("Retry-After")
                 if err.code == 429 and retry_after and retry_after.isdigit() and int(retry_after) > MAX_RETRY_WAIT:
                     minutes = int(retry_after) // 60 + 1
-                    raise QuotaExceeded(f"{provider} model {name}: free limit used up ({detail[:160]}). "
-                                        f"Try again in about {minutes} min, or use another model/provider.")
+                    raise QuotaExceeded(f"{provider} model {name}: free limit used up. "
+                                        f"Try again in about {minutes} min, or use another key or provider.")
                 if err.code in (429, 500, 502, 503, 504) and attempt < 3:
                     time.sleep(float(retry_after) if retry_after and retry_after.isdigit() else 10 * 2 ** attempt)
                     continue
                 if err.code in (401, 403):
-                    raise SetupError(f"{provider} rejected the API key ({err.code}). Create a new key and put it in .env as {cfg['key']}.")
+                    raise SetupError(f"{provider} rejected {self.where_key(provider)} ({err.code}). Check the key.")
+                if err.code == 404:
+                    raise SetupError(f"{provider} model '{name}' is not available to this key: {detail[:160]}")
                 raise EnvError(f"{provider} HTTP {err.code}: {detail}")
             except (urllib.error.URLError, TimeoutError) as err:
                 if attempt < 3:
