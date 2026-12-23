@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 from engine.connect import ConnectError, connect, is_remote, list_target_tools, safe_url
-from engine.llm import BudgetExceeded, EnvError, SetupError
+from engine.llm import BudgetExceeded, EnvError, QuotaExceeded, SetupError
 from engine.pipeline import run_scan, summaries
 from engine.report import score_line
 from engine.safety import classify_tool
@@ -169,7 +169,7 @@ def main():
     commands = {"tools": cmd_tools, "auto": cmd_auto, "scan": cmd_scan}
     try:
         asyncio.run(commands[args.command](args))
-    except (ConnectError, SetupError, BudgetExceeded, EnvError) as err:
+    except (ConnectError, SetupError, BudgetExceeded, EnvError, QuotaExceeded) as err:
         raise SystemExit(f"Stopped: {err}")
 
 

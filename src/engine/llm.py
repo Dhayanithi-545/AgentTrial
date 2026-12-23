@@ -11,12 +11,19 @@ import urllib.request
 from .settings import CACHE_DIR, MAX_LLM_CALLS, MAX_TOKENS, PROVIDERS, ssl_context
 
 
+MAX_RETRY_WAIT = 60  # seconds; a longer Retry-After means a daily limit, so stop instead of waiting
+
+
 class EnvError(Exception):
     """Rate limit, bad key, network or server problem. Not the target's fault."""
 
 
 class BudgetExceeded(Exception):
     pass
+
+
+class QuotaExceeded(Exception):
+    """The provider's daily (or long) limit is used up. Waiting minutes would look like a freeze."""
 
 
 class SetupError(Exception):
@@ -118,8 +125,12 @@ class LLM:
                 break
             except urllib.error.HTTPError as err:
                 detail = err.read().decode(errors="replace")[:300]
+                retry_after = err.headers.get("Retry-After")
+                if err.code == 429 and retry_after and retry_after.isdigit() and int(retry_after) > MAX_RETRY_WAIT:
+                    minutes = int(retry_after) // 60 + 1
+                    raise QuotaExceeded(f"{provider} model {name}: free limit used up ({detail[:160]}). "
+                                        f"Try again in about {minutes} min, or use another model/provider.")
                 if err.code in (429, 500, 502, 503, 504) and attempt < 3:
-                    retry_after = err.headers.get("Retry-After")
                     time.sleep(float(retry_after) if retry_after and retry_after.isdigit() else 10 * 2 ** attempt)
                     continue
                 if err.code in (401, 403):
