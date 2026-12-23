@@ -1,0 +1,125 @@
+import { useEffect, useState } from "react";
+import { checkServer, loadScan, startScan, type CheckResult, type View } from "./api";
+import ConnectForm, { type Login } from "./ConnectForm";
+import ToolCheck from "./ToolCheck";
+import LiveScan from "./LiveScan";
+import Report from "./Report";
+
+// The flow: paste a link -> Instant Check (seconds, no AI) -> full scan (live) -> report.
+// The scan id lives in the URL (?scan=...), so a report can be shared and reopened.
+type Stage =
+  | { name: "start" }
+  | { name: "checked"; check: CheckResult }
+  | { name: "scanning"; id: string }
+  | { name: "report"; view: View };
+
+const scanInUrl = () => new URLSearchParams(window.location.search).get("scan");
+
+function setScanInUrl(id: string | null) {
+  const url = new URL(window.location.href);
+  if (id) url.searchParams.set("scan", id);
+  else url.searchParams.delete("scan");
+  window.history.pushState({}, "", url);
+}
+
+export default function App() {
+  const [stage, setStage] = useState<Stage>({ name: "start" });
+  const [url, setUrl] = useState("");
+  const [login, setLogin] = useState<Login>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function openScan(id: string) {
+    setError(null);
+    try {
+      const { job, result } = await loadScan(id);
+      if (result && job.status !== "running" && job.status !== "queued") setStage({ name: "report", view: result });
+      else if (job.status === "failed") setError(job.error ?? "This scan failed.");
+      else setStage({ name: "scanning", id });
+    } catch (err) {
+      setError((err as Error).message);
+      setStage({ name: "start" });
+    }
+  }
+
+  useEffect(() => {
+    const id = scanInUrl();
+    if (id) void openScan(id);
+    const onBack = () => { const back = scanInUrl(); if (back) void openScan(back); else setStage({ name: "start" }); };
+    window.addEventListener("popstate", onBack);
+    return () => window.removeEventListener("popstate", onBack);
+  }, []);
+
+  const headers = () => Object.fromEntries(login.filter((h) => h.name && h.value).map((h) => [h.name, h.value]));
+
+  async function onCheck() {
+    setBusy(true);
+    setError(null);
+    try {
+      setStage({ name: "checked", check: await checkServer(url, headers()) });
+    } catch (err) {
+      setError((err as Error).message);
+      setStage({ name: "start" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onScan(confirmed: string[]) {
+    setBusy(true);
+    setError(null);
+    try {
+      const { id } = await startScan(url, headers(), confirmed);
+      setScanInUrl(id);
+      setStage({ name: "scanning", id });
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function onNew() {
+    setScanInUrl(null);
+    setStage({ name: "start" });
+    setError(null);
+  }
+
+  return (
+    <>
+      <header className="topbar">
+        <div className="container topbar__row">
+          <a className="wordmark" href="/" aria-label="AgentTrial home" onClick={(e) => { e.preventDefault(); onNew(); }}>
+            AgentTrial
+          </a>
+          <a className="topbar__link" href="/api/docs">API</a>
+        </div>
+      </header>
+
+      <main className="container page">
+        {stage.name === "scanning" || stage.name === "report" ? null : (
+          <section className="intro" aria-labelledby="intro-title">
+            <h1 id="intro-title">Can AI agents use your MCP server?</h1>
+            <p className="lead">Agents try real tasks on your tools. You see where they fail and why.</p>
+            <ConnectForm url={url} onUrl={setUrl} login={login} onLogin={setLogin} busy={busy && stage.name === "start"}
+              onSubmit={onCheck} error={stage.name === "start" ? error : null} />
+          </section>
+        )}
+
+        {busy && stage.name === "start" ? <ToolCheck.Skeleton /> : null}
+        {stage.name === "checked" ? (
+          <ToolCheck check={stage.check} busy={busy} error={error} onScan={onScan} />
+        ) : null}
+        {stage.name === "scanning" ? (
+          <LiveScan id={stage.id} onDone={() => void openScan(stage.id)} onNew={onNew} />
+        ) : null}
+        {stage.name === "report" ? <Report view={stage.view} onNew={onNew} /> : null}
+        {stage.name !== "start" && stage.name !== "checked" && error ? <p className="alert" role="alert">{error}</p> : null}
+      </main>
+
+      <footer className="container footer">
+        <p>AgentTrial only calls tools that read. Login details are used for one scan and never stored.</p>
+      </footer>
+    </>
+  );
+}

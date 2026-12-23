@@ -1,0 +1,81 @@
+// Typed calls to the AgentTrial API (src/api/app.py). Shapes mirror the Python code.
+
+export type Finding = { severity: "high" | "medium" | "low"; rule: string; message: string; fix: string };
+export type ToolGrade = { name: string; score: number; grade: string; findings: Finding[]; tokens: number };
+export type Instant = {
+  score: number; grade: string; tools: ToolGrade[]; tokens: number; notes: string[];
+  lookalikes: { tools: string[]; similarity: number }[];
+};
+export type Safety = "read-only" | "likely-read-only" | "unsure" | "write";
+export type CheckResult = {
+  target: string; instant: Instant;
+  tools: { name: string; description: string; safety: Safety; inputs: string[] }[];
+};
+
+export type Summary = {
+  runs: number; judged: number; passed: number; range: [number, number]; env_errors: number;
+  labels: Record<string, number>;
+  per_model: Record<string, { passed: number; judged: number; pass_all_trials: number }>;
+  confusion: Record<string, Record<string, number>>;
+  flaky: string[]; avg_steps: number; avg_tokens: number;
+};
+export type Split = { all: Summary; tuning: Summary; heldout: Summary };
+export type Pair = { fixed: number; broken: number; before: number; after: number; pairs: number };
+export type Scores = { before: Split; after: Split | null; proof: { tuning: Pair; heldout: Pair } | null; accepted: boolean };
+
+export type Run = {
+  phase: "before" | "after"; task_id: string; model: string; trial: number; passed: boolean;
+  label: string | null; steps: number; answer: string;
+  calls: { tool: string; args: Record<string, unknown>; is_error: boolean }[];
+};
+export type View = {
+  id: string; target: string; status: string; stop_reason: string | null; models: string[]; trials: number;
+  instant: Instant | null; tools: { name: string; description: string }[]; tested_tools: string[];
+  tasks: { id: string; split: "tuning" | "heldout"; task: string; expected: string[] }[];
+  dropped: { task: string; reason: string }[];
+  fixes: Record<string, { description?: string; params?: Record<string, string>; why?: string }>;
+  runs: Run[]; llm: { calls: number; tokens: number }; scores?: Scores;
+};
+export type JobStatus = { id: string; status: "queued" | "running" | "done" | "stopped" | "failed"; error: string | null };
+export type ScanEvent =
+  | { seq: number; step: "run"; data: { model: string; task_id: string; passed: boolean; label: string | null } }
+  | { seq: number; step: string; data: string };
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, { headers: { "Content-Type": "application/json" }, ...init });
+  } catch {
+    throw new Error("Could not reach AgentTrial. Check your connection and try again.");
+  }
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error ?? body.detail?.[0]?.msg ?? `Request failed (${response.status}).`);
+  return body as T;
+}
+
+export const checkServer = (url: string, headers: Record<string, string>) =>
+  call<CheckResult>("/api/check", { method: "POST", body: JSON.stringify({ url, headers }) });
+
+export const startScan = (url: string, headers: Record<string, string>, confirmed: string[]) =>
+  call<{ id: string }>("/api/scans", {
+    method: "POST", body: JSON.stringify({ url, headers, confirmed_tools: confirmed, agree: true }),
+  });
+
+export const loadScan = (id: string) =>
+  call<{ job: JobStatus; result: View | null }>(`/api/scans/${encodeURIComponent(id)}`);
+
+export function watchScan(id: string, onEvent: (event: ScanEvent) => void, onEnd: () => void) {
+  const source = new EventSource(`/api/scans/${encodeURIComponent(id)}/events`);
+  source.onmessage = (message) => {
+    const event = JSON.parse(message.data) as ScanEvent;
+    onEvent(event);
+    if (event.step === "status" && ["done", "stopped", "failed"].includes(event.data as string)) {
+      source.close();
+      onEnd();
+    }
+  };
+  source.onerror = () => { source.close(); onEnd(); };
+  return () => source.close();
+}
+
+export const pct = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0);
