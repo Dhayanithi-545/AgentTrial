@@ -39,7 +39,7 @@ async def run_task(llm, client, model, task, tools, overrides, trial, remote=Fal
            "tokens_in": 0, "tokens_out": 0, "answer": "", "hit_step_cap": False, "env_error": None}
     try:
         for step in range(MAX_STEPS):
-            reply = llm.chat(model, messages, model_tools, salt=f"trial{trial}")
+            reply = await llm.achat(model, messages, model_tools, salt=f"trial{trial}")
             run["steps"] += 1
             run["tokens_in"] += reply["usage"]["input"]
             run["tokens_out"] += reply["usage"]["output"]

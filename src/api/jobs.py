@@ -1,0 +1,118 @@
+"""Scan jobs for the web app: run the pipeline in the background and keep its progress.
+
+Each job has an id, a status (queued, running, done, stopped, failed) and a list of
+progress events the browser streams. Results are saved in results/<id>/ (view.json
+for the website, plus the usual report.md / results.json). Login headers live only
+in memory while the job runs and are never written to disk.
+"""
+
+import asyncio
+import json
+import logging
+import os
+import secrets
+import time
+
+from engine.connect import ConnectError, safe_url
+from engine.llm import BudgetExceeded, EnvError, QuotaExceeded, SetupError
+from engine.pipeline import run_scan, summaries
+from engine.settings import DEFAULT_MODELS, RESULTS_DIR
+
+log = logging.getLogger("agenttrial.jobs")
+WEB_MODELS = [m.strip() for m in os.environ.get("AGENTTRIAL_WEB_MODELS", DEFAULT_MODELS).split(",") if m.strip()]
+WEB_TASKS = int(os.environ.get("AGENTTRIAL_WEB_TASKS", "8"))     # small: free AI tiers allow ~100 calls/day/model
+WEB_TRIALS = int(os.environ.get("AGENTTRIAL_WEB_TRIALS", "1"))
+MAX_RUNNING = 2
+KNOWN_ERRORS = (ConnectError, SetupError, QuotaExceeded, EnvError, BudgetExceeded)
+running = asyncio.Semaphore(MAX_RUNNING)
+jobs = {}
+
+
+class Job:
+    def __init__(self, url, headers, confirmed):
+        self.id = secrets.token_urlsafe(9)
+        self.url, self.headers, self.confirmed = url, headers, confirmed
+        self.status, self.error, self.created = "queued", None, time.time()
+        self.events = []
+        self.changed = asyncio.Condition()
+
+    async def emit(self, step, item):
+        if step == "run":
+            item = {"model": item["model"], "task_id": item["task_id"], "passed": item["passed"], "label": item["label"]}
+        event = {"seq": len(self.events), "step": step, "data": item}
+        async with self.changed:
+            self.events.append(event)
+            self.changed.notify_all()
+
+    def summary(self):
+        return {"id": self.id, "status": self.status, "error": self.error, "target": safe_url(self.url),
+                "events": len(self.events), "created": self.created}
+
+
+def start(url, headers, confirmed):
+    job = Job(url, headers, confirmed)
+    jobs[job.id] = job
+    asyncio.get_running_loop().create_task(run(job))
+    return job
+
+
+async def run(job):
+    loop = asyncio.get_running_loop()
+    # The pipeline calls emit() from normal code, so we schedule the async version.
+    emit = lambda step, item: loop.create_task(job.emit(step, item))  # noqa: E731
+    out_dir = RESULTS_DIR / job.id
+    inputs = {"target": job.url, "models": WEB_MODELS, "trials": WEB_TRIALS, "confirmed": job.confirmed,
+              "allow_write": False, "tasks": [], "task_count": WEB_TASKS, "builder_model": WEB_MODELS[0],
+              "fixer_model": WEB_MODELS[0], "out_dir": str(out_dir)}
+    async with running:
+        job.status = "running"
+        await job.emit("status", "running")
+        try:
+            final, llm = await run_scan(inputs, job.headers, emit)
+            job.status = "done" if final.get("before_runs") else "stopped"
+            job.error = final.get("stop_reason")
+            save_view(out_dir, job, final, llm)
+        except KNOWN_ERRORS as err:
+            job.status, job.error = "failed", str(err)
+        except Exception:  # noqa: BLE001 - a visitor must never see a raw Python error
+            log.exception("scan %s crashed", job.id)
+            job.status, job.error = "failed", "Something went wrong on our side. Please try again later."
+        finally:
+            job.headers = {}  # forget login details as soon as the scan ends
+        await asyncio.sleep(0)  # let queued progress events land first
+        await job.emit("status", job.status)
+
+
+def save_view(out_dir, job, final, llm):
+    """Everything the results page needs, in one JSON file."""
+    view = {"id": job.id, "target": safe_url(job.url), "status": job.status, "stop_reason": final.get("stop_reason"),
+            "models": WEB_MODELS, "trials": WEB_TRIALS, "instant": final.get("instant"),
+            "tools": [{"name": t["name"], "description": t["description"]} for t in final.get("all_tools", [])],
+            "tested_tools": [t["name"] for t in final.get("tools", [])],
+            "tasks": [{"id": t["id"], "split": t["split"], "task": t["task"],
+                       "expected": [alt["tool"] for step in t["expected_calls"]
+                                    for alt in (step if isinstance(step, list) else [step])]}
+                      for t in final.get("tasks", [])],
+            "dropped": final.get("dropped", []), "fixes": final.get("fixes", {}),
+            "runs": [compact_run(r, "before") for r in final.get("before_runs", [])]
+                    + [compact_run(r, "after") for r in final.get("after_runs", [])],
+            "llm": {"calls": llm.calls, "tokens": llm.tokens}}
+    if final.get("before_runs"):
+        view["scores"] = summaries(final)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "view.json").write_text(json.dumps(view, indent=1, default=list), encoding="utf-8")
+
+
+def compact_run(run, phase):
+    return {"phase": phase, "task_id": run["task_id"], "model": run["model"], "trial": run["trial"],
+            "passed": run["passed"], "label": run["label"], "steps": run["steps"],
+            "calls": [{"tool": c["tool"], "args": c["args"], "is_error": c["is_error"]} for c in run["calls"]],
+            "answer": (run.get("answer") or "")[:400]}
+
+
+def load_view(job_id):
+    """Saved results, also after a server restart."""
+    if not job_id.replace("-", "").replace("_", "").isalnum():
+        return None
+    path = RESULTS_DIR / job_id / "view.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None

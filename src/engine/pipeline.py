@@ -10,7 +10,9 @@ The open server connection, the AI client and the progress function are not stat
 they are passed in once when the graph is built.
 """
 
+import asyncio
 from datetime import datetime
+from pathlib import Path
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -40,6 +42,7 @@ class ScanState(TypedDict, total=False):
     builder_model: str
     fixer_model: str | None    # None = no fixer
     tasks_only: bool           # stop after checking tasks (for review)
+    # out_dir (below) may also be an input: where to save the report (web app uses the scan id)
     # outputs
     all_tools: list[dict]
     tools: list[dict]
@@ -79,7 +82,7 @@ def build_graph(llm, client, emit):
         samples = await explore(llm, model, client, tools, remote_of(state))
         good = sum(not s["is_error"] for s in samples)
         emit("build_tasks", f"{len(samples)} sample calls, {good} worked. Writing tasks...")
-        tasks = write_tasks(llm, model, tools, [s for s in samples if not s["is_error"]], state["task_count"])
+        tasks = await write_tasks(llm, model, tools, [s for s in samples if not s["is_error"]], state["task_count"])
         emit("build_tasks", f"{len(tasks)} draft tasks written")
         return {"tasks": tasks, "samples": samples, "auto_tasks": True}
 
@@ -111,7 +114,7 @@ def build_graph(llm, client, emit):
             return {"fixes": {}}
         tuning = {t["id"] for t in state["tasks"] if t["split"] == "tuning"}
         emit("fix", f"Fixer ({fixer}) is rewriting descriptions from tuning failures only...")
-        fixes = propose_fixes(llm, fixer, state["tools"], [r for r in state["before_runs"] if r["task_id"] in tuning],
+        fixes = await asyncio.to_thread(propose_fixes, llm, fixer, state["tools"], [r for r in state["before_runs"] if r["task_id"] in tuning],
                               state["tasks"])
         emit("fix", f"Rewrote: {', '.join(fixes) or 'nothing'}")
         return {"fixes": fixes}
@@ -123,7 +126,7 @@ def build_graph(llm, client, emit):
         return {"after_runs": runs}
 
     async def report(state):
-        out = RESULTS_DIR / datetime.now().strftime("%Y%m%d-%H%M%S")
+        out = Path(state["out_dir"]) if state.get("out_dir") else RESULTS_DIR / datetime.now().strftime("%Y%m%d-%H%M%S")
         save_scan(out, scan_info(state), state, summaries(state))
         emit("report", f"Report: {out / 'report.md'}")
         return {"out_dir": str(out)}
@@ -166,8 +169,19 @@ def summaries(state):
             chosen = {t["id"] for t in tasks if t["split"] == split}
             proof[split] = compare([r for r in state["before_runs"] if r["task_id"] in chosen],
                                    [r for r in state["after_runs"] if r["task_id"] in chosen])
-    accepted = bool(proof) and proof["heldout"]["after"] >= proof["heldout"]["before"]
-    return {"before": before, "after": after, "proof": proof, "accepted": accepted}
+    return {"before": before, "after": after, "proof": proof, "accepted": fix_is_better(proof)}
+
+
+def fix_is_better(proof):
+    """Recommend a fix only if held-out did not drop AND, over all tasks, it fixed more runs than it broke.
+
+    Held-out alone is not enough: when it is already at 100% it cannot show harm.
+    """
+    if not proof:
+        return False
+    fixed = proof["tuning"]["fixed"] + proof["heldout"]["fixed"]
+    broken = proof["tuning"]["broken"] + proof["heldout"]["broken"]
+    return proof["heldout"]["after"] >= proof["heldout"]["before"] and fixed > broken
 
 
 async def run_scan(inputs, headers=None, emit=lambda step, text: None):
@@ -175,7 +189,7 @@ async def run_scan(inputs, headers=None, emit=lambda step, text: None):
     models = inputs["models"] + [m for m in (inputs.get("builder_model"), inputs.get("fixer_model")) if m]
     LLM.check(models)
     llm = LLM()
-    llm.verify_models(models)
+    await asyncio.to_thread(llm.verify_models, models)
     async with connect(inputs["target"], headers) as client:
         final = await build_graph(llm, client, emit).ainvoke(inputs)
     return final, llm

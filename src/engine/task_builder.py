@@ -12,7 +12,8 @@ import re
 from .connect import call_target
 
 MAX_EXPLORE_CALLS = 10
-WRITE_MAX_TOKENS = 8000  # tasks are long JSON; the default limit cut replies off
+WRITE_MAX_TOKENS = 8000    # tasks are long JSON; the default limit cut replies off
+EXPLORE_MAX_TOKENS = 4000  # reasoning models think first; 2048 left no room for the answer
 EXPLORE_PROMPT = """You are exploring an MCP server so you can later write test tasks for it.
 Tools (JSON):
 {tools}
@@ -84,8 +85,8 @@ def tools_for_prompt(tools):
 
 async def explore(llm, model, client, tools, remote):
     """Run a few model-proposed sample calls. Returns [{tool, args, is_error, output}]."""
-    reply = llm.chat(model, [{"role": "user", "content": EXPLORE_PROMPT.format(
-        tools=tools_for_prompt(tools), limit=MAX_EXPLORE_CALLS)}], [], salt="explore")
+    reply = await llm.achat(model, [{"role": "user", "content": EXPLORE_PROMPT.format(
+        tools=tools_for_prompt(tools), limit=MAX_EXPLORE_CALLS)}], [], salt="explore", max_tokens=EXPLORE_MAX_TOKENS)
     proposals = parse_json(reply["content"], "[") or []
     allowed = {t["name"] for t in tools}
     samples = []
@@ -97,10 +98,10 @@ async def explore(llm, model, client, tools, remote):
     return samples
 
 
-def write_tasks(llm, model, tools, samples, count):
+async def write_tasks(llm, model, tools, samples, count):
     """Ask the model for tasks. Returns a list (maybe empty); Task Check filters it."""
     prompt = WRITE_PROMPT.format(count=count, tools=tools_for_prompt(tools),
                                  samples=json.dumps(samples, indent=1)[:12000])
-    reply = llm.chat(model, [{"role": "user", "content": prompt}], [], salt="tasks", max_tokens=WRITE_MAX_TOKENS)
+    reply = await llm.achat(model, [{"role": "user", "content": prompt}], [], salt="tasks", max_tokens=WRITE_MAX_TOKENS)
     tasks = parse_json(reply["content"], "[") or []
     return [t for t in tasks if isinstance(t, dict)]

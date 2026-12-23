@@ -315,6 +315,20 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("report", events)
 
 
+class VerdictTests(unittest.TestCase):
+    def test_fix_must_help_not_only_keep_held_out(self):
+        from engine.pipeline import fix_is_better
+
+        def proof(t_fixed, t_broken, h_before, h_after):
+            return {"tuning": {"fixed": t_fixed, "broken": t_broken},
+                    "heldout": {"fixed": max(0, h_after - h_before), "broken": max(0, h_before - h_after),
+                                "before": h_before, "after": h_after}}
+        self.assertFalse(fix_is_better(proof(1, 2, 4, 4)))  # real case: held-out already 100%, overall worse
+        self.assertTrue(fix_is_better(proof(3, 1, 2, 2)))
+        self.assertFalse(fix_is_better(proof(5, 0, 3, 2)))  # held-out dropped
+        self.assertFalse(fix_is_better(None))
+
+
 class InstantCheckTests(unittest.TestCase):
     def test_weak_and_good_tools(self):
         weak = {"name": "get_usage", "description": "Usage.", "input_schema": {

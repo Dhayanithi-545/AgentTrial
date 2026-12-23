@@ -75,6 +75,19 @@ If connecting fails, you get one plain sentence: needs a login, wrong path, not 
 
 They are not called until you confirm them: `--allow-tools name1,name2`. Write tools are never called on remote servers.
 
+## Web app
+
+```bash
+python -m uvicorn api.app:app --app-dir src --port 8000      # then open http://127.0.0.1:8000
+```
+
+API (also at `/api/docs`): `POST /api/check` (tools + Instant Check, no AI), `POST /api/scans` (start a full scan),
+`GET /api/scans/{id}/events` (live progress), `GET /api/scans/{id}` (results), `GET /api/scans/{id}/report.md`.
+
+Web settings (optional, in `.env`): `AGENTTRIAL_WEB_MODELS`, `AGENTTRIAL_WEB_TASKS` (default 8), `AGENTTRIAL_WEB_TRIALS` (default 1).
+Only public `https` links are accepted; private and internal addresses are blocked. Login headers are kept in memory only for that scan.
+Limits per visitor: 30 checks per hour, 3 full scans per day, 2 scans running at once.
+
 ## Safety
 
 - Only tools that are clearly read-only reach the agent. Write and unknown tools are skipped. `--allow-write` works only for local servers you own.

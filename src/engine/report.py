@@ -11,6 +11,16 @@ def score_line(s):
     return f"{s['passed']} of {s['judged']} ({pct(s['passed'] / (s['judged'] or 1))}, likely range {pct(s['range'][0])}–{pct(s['range'][1])})"
 
 
+def verdict(accepted, proof):
+    fixed = proof["tuning"]["fixed"] + proof["heldout"]["fixed"]
+    broken = proof["tuning"]["broken"] + proof["heldout"]["broken"]
+    if accepted:
+        return f"fix recommended: it fixed {fixed} runs and broke {broken}, and the held-out score did not drop."
+    if proof["heldout"]["after"] < proof["heldout"]["before"]:
+        return "fix NOT recommended: the held-out score dropped. See proof below."
+    return f"fix NOT recommended: it fixed {fixed} runs but broke {broken}, so there is no clear gain."
+
+
 def write_report(path, info, tools, before, after, fixes, accepted, proof, instant=None):
     b_all = before["all"]
     lines = [f"# Agent Usability Report: {info['target']}", "",
@@ -23,11 +33,10 @@ def write_report(path, info, tools, before, after, fixes, accepted, proof, insta
         headline += f" On held-out tasks the fixer never saw: {proof['heldout']['before']} → {proof['heldout']['after']} of {proof['heldout']['pairs']}."
     lines += [headline, ""]
     if after:
-        lines += ["**Verdict:** " + ("fix accepted: held-out score did not drop." if accepted
-                                     else "fix NOT recommended: held-out score dropped. See proof below."), ""]
+        lines += ["**Verdict:** " + verdict(accepted, proof), ""]
     if info.get("auto_tasks"):
         lines += [f"> Tasks were written by the Task Builder AI and test-called by Task Check "
-                  f"({info.get('dropped_tasks', 0)} bad tasks dropped). No human reviewed them: read `tasks.json`.", ""]
+                  f"({info.get('dropped_tasks', 0)} bad task(s) dropped). No human reviewed them: read `tasks.json`.", ""]
     if "mock:" in " ".join(info["models"]):
         lines += ["> Note: `mock` is a keyword baseline, not an AI model. Use real models for client reports.", ""]
     if instant:

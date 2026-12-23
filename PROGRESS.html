@@ -124,6 +124,10 @@
 
   // Newest first. What changed and why.
   const CHANGES = [
+    { date: "2026-12-23", what: "Phase D: web backend",
+      detail: "FastAPI app: check a server (seconds, no AI), start a full scan, watch live progress, read results, download report.md. Blocks private addresses and plain http, 3 scans/day per visitor, login headers never saved. Real test on Microsoft Learn through the API: 6 AI-written tasks, 9 of 12 runs passed." },
+    { date: "2026-12-23", what: "Honest fix verdict",
+      detail: "A fix is now recommended only if the held-out score does not drop AND it fixed more runs than it broke. The Microsoft Learn test showed why: held-out stayed 4 of 4 but the fix broke 2 runs and fixed 1." },
     { date: "2026-12-23", what: "Phase C: Instant Check",
       detail: "New command: check --target URL. Grades every tool's description and inputs in seconds with no AI: vague text, missing input descriptions, dates without format, choices without values, look-alike tools, token size. Practice server: D (50). Microsoft, AWS, DeepWiki, Context7, Cloudflare, GitMCP: A (93-100). Also added to every scan report." },
     { date: "2026-12-23", what: "Free AI limits found",
@@ -215,11 +219,11 @@
       goal: "A useful grade in seconds, with no AI calls.",
       build: "Rules that grade each tool's description and inputs.",
       learn: "What makes a tool description good or bad." },
-    { n: "D", status: "now", name: "Web backend",
+    { n: "D", status: "done", name: "Web backend",
       goal: "Start a scan over the web and watch it live.",
       build: "FastAPI: start scan, live progress, saved reports, share link, limits per visitor, blocks internal addresses.",
       learn: "APIs, background jobs, and keeping a public site safe." },
-    { n: "E", status: "later", name: "Frontend",
+    { n: "E", status: "now", name: "Frontend",
       goal: "A proper web app: paste link, watch progress, read the report.",
       build: "TypeScript React (Vite), designed with Hallmark and checked with its design audit.",
       learn: "How the browser talks to the backend." },

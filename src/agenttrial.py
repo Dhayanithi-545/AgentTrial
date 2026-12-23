@@ -135,7 +135,7 @@ async def run_and_print(args, tasks):
         print(f"\nBefore: {score_line(s['before']['all'])}")
         if s["after"]:
             print(f"After:  {score_line(s['after']['all'])} | held-out {s['proof']['heldout']['before']} -> "
-                  f"{s['proof']['heldout']['after']} | fix {'accepted' if s['accepted'] else 'NOT recommended'}")
+                  f"{s['proof']['heldout']['after']} | fix {'recommended' if s['accepted'] else 'NOT recommended'}")
     print(f"LLM calls: {llm.calls} | tokens: {llm.tokens}")
 
 

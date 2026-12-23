@@ -1,5 +1,6 @@
 """Talking to AI models: one function for every provider, with cache, rate limit, retries and budget."""
 
+import asyncio
 import hashlib
 import json
 import os
@@ -78,6 +79,10 @@ class LLM:
                 if attempt == 2:
                     raise EnvError(f"Could not reach {provider}: {err}")
                 time.sleep(5)
+
+    async def achat(self, model, messages, tools, salt="", max_tokens=None):
+        """chat() in a worker thread, so a web server stays responsive while the model thinks."""
+        return await asyncio.to_thread(self.chat, model, messages, tools, salt, max_tokens)
 
     def chat(self, model, messages, tools, salt="", max_tokens=None):
         """Send one chat request. Returns the reply. Same request twice = read from cache."""
