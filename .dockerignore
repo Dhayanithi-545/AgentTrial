@@ -1,0 +1,14 @@
+.git
+.venv
+.cache
+.env
+.env.*
+results
+reports
+research_notes
+.claude
+.hallmark
+web/node_modules
+web/dist
+web/.hallmark
+**/__pycache__
