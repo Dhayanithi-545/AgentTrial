@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
-import { checkServer, loadScan, startScan, type CheckResult, type View } from "./api";
+import { checkServer, loadScan, startScan, type AiKey, type CheckResult, type View } from "./api";
 import ConnectForm, { type Login } from "./ConnectForm";
+import HowItWorks from "./HowItWorks";
+import RouteMap from "./RouteMap";
+
+const EXAMPLE_TOOLS = ["search_docs", "fetch_page", "list_versions", "get_example"];
 import ToolCheck from "./ToolCheck";
 import LiveScan from "./LiveScan";
 import Report from "./Report";
@@ -65,11 +69,11 @@ export default function App() {
     }
   }
 
-  async function onScan(confirmed: string[]) {
+  async function onScan(confirmed: string[], ai: AiKey | null) {
     setBusy(true);
     setError(null);
     try {
-      const { id } = await startScan(url, headers(), confirmed);
+      const { id } = await startScan(url, headers(), confirmed, ai);
       setScanInUrl(id);
       setStage({ name: "scanning", id });
     } catch (err) {
@@ -98,13 +102,19 @@ export default function App() {
 
       <main className="container page">
         {stage.name === "scanning" || stage.name === "report" ? null : (
-          <section className="intro" aria-labelledby="intro-title">
-            <h1 id="intro-title">Can AI agents use your MCP server?</h1>
-            <p className="lead">Agents try real tasks on your tools. You see where they fail and why.</p>
-            <ConnectForm url={url} onUrl={setUrl} login={login} onLogin={setLogin} busy={busy && stage.name === "start"}
-              onSubmit={onCheck} error={stage.name === "start" ? error : null} />
+          <section className="intro signal-grid" aria-labelledby="intro-title">
+            <div className="intro__text">
+              <h1 id="intro-title">Can AI agents use your MCP server?</h1>
+              <p className="lead">Agents try real tasks on your tools. You see where they fail and why.</p>
+              <ConnectForm url={url} onUrl={setUrl} login={login} onLogin={setLogin} busy={busy && stage.name === "start"}
+                onSubmit={onCheck} error={stage.name === "start" ? error : null} />
+            </div>
+            <RouteMap
+              tools={stage.name === "checked" ? stage.check.tools.map((t) => t.name) : EXAMPLE_TOOLS}
+              caption={stage.name === "checked" ? "Your server's tools." : "An example route. Your own tools appear here after the check."} />
           </section>
         )}
+        {stage.name === "start" && !busy ? <HowItWorks /> : null}
 
         {busy && stage.name === "start" ? <ToolCheck.Skeleton /> : null}
         {stage.name === "checked" ? (
