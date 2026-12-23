@@ -40,7 +40,7 @@ export default function ConnectForm({ url, onUrl, login, onLogin, busy, error, o
         {onSignIn ? (
           <div className="signin">
             <button type="button" className="btn" onClick={onSignIn}>Sign in with {hostOf(url)}</button>
-            <span className="help">Opens the server's own sign-in page. The token stays in memory for this visit only.</span>
+            <span className="help">Opens the server’s own sign-in page. The token stays in memory for this visit only.</span>
           </div>
         ) : null}
       </div>
