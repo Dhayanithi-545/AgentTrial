@@ -124,6 +124,8 @@
 
   // Newest first. What changed and why.
   const CHANGES = [
+    { date: "2026-12-23", what: "Phase E: frontend",
+      detail: "React + TypeScript web app in web/, designed with Hallmark (Wayfind theme: grey paper, ink borders, Chivo Mono). Paste a link, see the tool grade and safety, allow unsure tools, start a scan, watch the live run board, read and share the report (link with ?scan=id). Hallmark checks: 0 FAIL. Font is self-hosted (no Google calls)." },
     { date: "2026-12-23", what: "Phase D: web backend",
       detail: "FastAPI app: check a server (seconds, no AI), start a full scan, watch live progress, read results, download report.md. Blocks private addresses and plain http, 3 scans/day per visitor, login headers never saved. Real test on Microsoft Learn through the API: 6 AI-written tasks, 9 of 12 runs passed." },
     { date: "2026-12-23", what: "Honest fix verdict",
@@ -223,11 +225,11 @@
       goal: "Start a scan over the web and watch it live.",
       build: "FastAPI: start scan, live progress, saved reports, share link, limits per visitor, blocks internal addresses.",
       learn: "APIs, background jobs, and keeping a public site safe." },
-    { n: "E", status: "now", name: "Frontend",
+    { n: "E", status: "done", name: "Frontend",
       goal: "A proper web app: paste link, watch progress, read the report.",
       build: "TypeScript React (Vite), designed with Hallmark and checked with its design audit.",
       learn: "How the browser talks to the backend." },
-    { n: "F", status: "later", name: "OAuth login",
+    { n: "F", status: "next", name: "OAuth login",
       goal: "Test servers that need a \"Log in with...\" pop-up.",
       build: "OAuth 2.1 sign-in using the MCP SDK.",
       learn: "How OAuth works, in simple steps." },

@@ -1,0 +1,26 @@
+[
+ {
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "wayfind",
+  "axes": "light/mono/cool",
+  "hero": "none (app)",
+  "nav": "top bar, wordmark and one link",
+  "footer": "one line",
+  "imagery": "none",
+  "photos": [],
+  "entry": "connect form",
+  "fingerprint": "form, grade plate, tools table, step plates, ink run board, report tables",
+  "sections": [
+   "connect",
+   "tool check",
+   "live scan",
+   "report"
+  ],
+  "signature": "live run board",
+  "waived": [],
+  "prompt": "AgentTrial no-login MCP server checker",
+  "date": "2026-12-23",
+  "mode": "build"
+ }
+]

@@ -18,3 +18,6 @@ results/
 data/tasks_draft.json
 
 # Private research and notes (kept on this PC only)
+
+# Hallmark screenshots from design checks
+.hallmark/

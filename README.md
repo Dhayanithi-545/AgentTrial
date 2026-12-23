@@ -78,8 +78,12 @@ They are not called until you confirm them: `--allow-tools name1,name2`. Write t
 ## Web app
 
 ```bash
+cd web && npm install && npm run build && cd ..               # build the frontend once (Node 20+)
 python -m uvicorn api.app:app --app-dir src --port 8000      # then open http://127.0.0.1:8000
 ```
+
+The frontend (`web/`, React + TypeScript + Vite, designed with Hallmark's Wayfind theme) is served by the API from `web/dist`.
+For frontend work: run the API on port 8000, then `cd web && npm run dev` (Vite forwards `/api` to it).
 
 API (also at `/api/docs`): `POST /api/check` (tools + Instant Check, no AI), `POST /api/scans` (start a full scan),
 `GET /api/scans/{id}/events` (live progress), `GET /api/scans/{id}` (results), `GET /api/scans/{id}/report.md`.
