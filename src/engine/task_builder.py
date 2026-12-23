@@ -36,7 +36,7 @@ Rules:
 - For each expected call give:
   "args": the rule each IMPORTANT argument must pass. Use
      ["exact value", "other accepted spelling"]  for ids, names, enum values, numbers
-     {{"contains": ["word1", "word2"]}}            for free text like search queries (1-3 key words the user said)
+     {{"contains": ["word1", "word2"]}}            for free text like search queries (1-3 single key nouns the user said, e.g. "Kubernetes"; no phrases or verb forms)
      {{"any": true}}                                when any sensible value is fine
   Leave out optional arguments the user did not ask about.
   "example_args": one complete, valid set of arguments that passes the rules (we call the tool with it to check the task).

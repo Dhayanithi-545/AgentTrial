@@ -223,6 +223,10 @@ class RuleTests(unittest.TestCase):
         self.assertTrue(value_matches(["a"], {"any": True}))
         self.assertFalse(value_matches("", {"any": True}))
         self.assertFalse(value_matches(None, {"contains": ["x"]}))
+        # Real false failure from a Microsoft Learn scan: plural and word order must not fail a run.
+        self.assertTrue(value_matches("managed identities app service web app setup",
+                                      {"contains": ["Managed Identity", "App Service"]}))
+        self.assertFalse(value_matches("managed app", {"contains": ["Managed Identity"]}))
 
 
 TOOLS = [{"name": "search_invoices", "description": "Searches invoices.",
