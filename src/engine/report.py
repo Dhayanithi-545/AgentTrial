@@ -11,7 +11,7 @@ def score_line(s):
     return f"{s['passed']} of {s['judged']} ({pct(s['passed'] / (s['judged'] or 1))}, likely range {pct(s['range'][0])}–{pct(s['range'][1])})"
 
 
-def write_report(path, info, tools, before, after, fixes, accepted, proof):
+def write_report(path, info, tools, before, after, fixes, accepted, proof, instant=None):
     b_all = before["all"]
     lines = [f"# Agent Usability Report: {info['target']}", "",
              f"**Date:** {info['date']} | **Models:** {', '.join(info['models'])} | **Tasks:** {info['tasks']} "
@@ -30,6 +30,8 @@ def write_report(path, info, tools, before, after, fixes, accepted, proof):
                   f"({info.get('dropped_tasks', 0)} bad tasks dropped). No human reviewed them: read `tasks.json`.", ""]
     if "mock:" in " ".join(info["models"]):
         lines += ["> Note: `mock` is a keyword baseline, not an AI model. Use real models for client reports.", ""]
+    if instant:
+        lines += instant_lines(instant)
     lines += ["## What we tested", "",
               f"Skipped for safety (not clearly read-only): {', '.join(info['skipped']) or 'none'}.", "",
               "## Why runs failed", "", "| Label | Runs |", "|---|---|"]
@@ -80,10 +82,23 @@ def save_scan(out, info, state, s):
     out.mkdir(parents=True, exist_ok=True)
     raw = {"info": info, "tasks": state["tasks"], "dropped": state.get("dropped", []),
            "before": state["before_runs"], "after": state.get("after_runs", []),
-           "fixes": state.get("fixes", {}), "accepted": s["accepted"]}
+           "fixes": state.get("fixes", {}), "accepted": s["accepted"], "instant": state.get("instant")}
     (out / "results.json").write_text(json.dumps(raw, indent=1), encoding="utf-8")
     (out / "tasks.json").write_text(json.dumps(state["tasks"], indent=1), encoding="utf-8")
     if state.get("fixes"):
         (out / "patch.json").write_text(json.dumps(state["fixes"], indent=1), encoding="utf-8")
     write_report(out / "report.md", info, state["tools"], s["before"], s["after"],
-                 state.get("fixes", {}), s["accepted"], s["proof"])
+                 state.get("fixes", {}), s["accepted"], s["proof"], state.get("instant"))
+
+
+def instant_lines(instant):
+    """Report section for the Instant Check (rules only, no AI)."""
+    lines = ["## Instant Check (description quality, no AI)", "",
+             f"Score **{instant['score']}/100, grade {instant['grade']}**. Tool list size: about {instant['tokens']} tokens.", "",
+             "| Tool | Grade | Main problems |", "|---|---|---|"]
+    for tool in instant["tools"]:
+        problems = "; ".join(f["message"] for f in tool["findings"][:3]) or "none"
+        lines.append(f"| {tool['name']} | {tool['grade']} ({tool['score']}) | {problems} |")
+    for pair in instant["lookalikes"]:
+        lines.append(f"\nLook-alike tools: {' / '.join(pair['tools'])}.")
+    return lines + [f"\n{note}" for note in instant["notes"]] + [""]

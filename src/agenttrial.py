@@ -2,6 +2,7 @@
 
 Commands:
   python src/agenttrial.py tools --target https://learn.microsoft.com/api/mcp     # what the agent sees + safety
+  python src/agenttrial.py check --target https://learn.microsoft.com/api/mcp     # Instant Check: grade metadata, no AI
   python src/agenttrial.py auto --target https://learn.microsoft.com/api/mcp      # AI writes + checks tasks, then scans
   python src/agenttrial.py auto --target URL --tasks-only                         # only build tasks, for review
   python src/agenttrial.py scan --tasks data/tasks.json                           # hand-written tasks
@@ -19,6 +20,7 @@ import os
 import sys
 from pathlib import Path
 
+from engine.instant_check import instant_check
 from engine.connect import ConnectError, connect, is_remote, list_target_tools, safe_url
 from engine.llm import BudgetExceeded, EnvError, QuotaExceeded, SetupError
 from engine.pipeline import run_scan, summaries
@@ -64,6 +66,22 @@ async def cmd_tools(args):
     unsure = [t["name"] for t in tools if classify_tool(t) in ("likely-read-only", "unsure")]
     if unsure:
         print(f"Not called unless you confirm with --allow-tools: {','.join(unsure)}")
+
+
+async def cmd_check(args):
+    async with connect(args.target, login_headers(args)) as client:
+        tools = await list_target_tools(client)
+    result = instant_check(tools)
+    print(f"Instant Check: {safe_url(args.target)}  |  score {result['score']}/100, grade {result['grade']}  "
+          f"|  {len(tools)} tools, about {result['tokens']} tokens\n")
+    for tool in result["tools"]:
+        print(f"{tool['grade']}  {tool['score']:>3}  {tool['name']}")
+        for f in tool["findings"]:
+            print(f"         [{f['severity']}] {f['message']}  Fix: {f['fix']}")
+    for pair in result["lookalikes"]:
+        print(f"\nLook-alike tools: {' / '.join(pair['tools'])} (word overlap {pair['similarity']})")
+    for note in result["notes"]:
+        print(f"\nNote: {note}")
 
 
 class Printer:
@@ -148,6 +166,7 @@ def build_parser():
     parser = argparse.ArgumentParser(description="Test how well AI agents use an MCP server.")
     sub = parser.add_subparsers(dest="command", required=True)
     add_target_options(sub.add_parser("tools", help="show the tools exactly as the agent sees them"))
+    add_target_options(sub.add_parser("check", help="Instant Check: grade tool metadata in seconds, no AI"))
     auto = sub.add_parser("auto", help="AI writes and checks tasks for any server, then scans")
     add_target_options(auto)
     add_run_options(auto, trials=2)
@@ -166,7 +185,7 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to an older encoding
     load_env()
     args = build_parser().parse_args()
-    commands = {"tools": cmd_tools, "auto": cmd_auto, "scan": cmd_scan}
+    commands = {"tools": cmd_tools, "check": cmd_check, "auto": cmd_auto, "scan": cmd_scan}
     try:
         asyncio.run(commands[args.command](args))
     except (ConnectError, SetupError, BudgetExceeded, EnvError, QuotaExceeded) as err:

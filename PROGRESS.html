@@ -118,11 +118,16 @@
 
   const WAITING_ON_YOU = [
     "Open and merge the Phase A pull request (branch phase-a-fix-base).",
-    "Phase B is being tested on real public servers (Microsoft Learn, AWS, DeepWiki).",
+    "Add free AI keys to .env: GEMINI_API_KEY (aistudio.google.com) and CEREBRAS_API_KEY (cloud.cerebras.ai). Groq alone allows only 100 calls/day per model.",
+    "Run real scans on a stable network (the office network blocked some connections).",
   ];
 
   // Newest first. What changed and why.
   const CHANGES = [
+    { date: "2026-12-23", what: "Phase C: Instant Check",
+      detail: "New command: check --target URL. Grades every tool's description and inputs in seconds with no AI: vague text, missing input descriptions, dates without format, choices without values, look-alike tools, token size. Practice server: D (50). Microsoft, AWS, DeepWiki, Context7, Cloudflare, GitMCP: A (93-100). Also added to every scan report." },
+    { date: "2026-12-23", what: "Free AI limits found",
+      detail: "Groq free tier: 100 requests per day per model, 8,000 tokens per minute. A full scan needs about 160 calls. The scan now stops at once with a clear message instead of waiting silently. More free providers (Gemini, Cerebras) are needed." },
     { date: "2026-12-22", what: "Phase B: auto tasks with LangGraph",
       detail: "New command: auto --target URL. Task Builder AI explores the server and writes tasks; Task Check test-calls each and drops bad ones; then the scan runs. All steps are one LangGraph graph with live progress. Free-text inputs are judged with 'contains these words' rules." },
     { date: "2026-12-22", what: "Research folders published",
@@ -202,15 +207,15 @@
       goal: "Make the engine work on real servers, not only the practice one.",
       build: "Certificate fix, better safety filter, login headers (API key / token), clear errors, split the big file into small modules.",
       learn: "Why real servers break tools that work on a practice server." },
-    { n: "B", status: "now", name: "Agents with LangGraph: auto tasks",
+    { n: "B", status: "done", name: "Agents with LangGraph: auto tasks",
       goal: "Any server gets good test tasks automatically.",
       build: "LangGraph pipeline with the Task Builder agent + Task Check (test call). Looser input rules for free text like search words.",
       learn: "What LangGraph is: steps (nodes), shared state, and edges." },
-    { n: "C", status: "next", name: "Instant Check",
+    { n: "C", status: "done", name: "Instant Check",
       goal: "A useful grade in seconds, with no AI calls.",
       build: "Rules that grade each tool's description and inputs.",
       learn: "What makes a tool description good or bad." },
-    { n: "D", status: "later", name: "Web backend",
+    { n: "D", status: "now", name: "Web backend",
       goal: "Start a scan over the web and watch it live.",
       build: "FastAPI: start scan, live progress, saved reports, share link, limits per visitor, blocks internal addresses.",
       learn: "APIs, background jobs, and keeping a public site safe." },

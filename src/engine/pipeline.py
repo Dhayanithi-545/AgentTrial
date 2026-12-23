@@ -17,6 +17,7 @@ from langgraph.graph import END, START, StateGraph
 
 from .connect import connect, is_remote, list_target_tools, safe_url
 from .fixer import propose_fixes
+from .instant_check import instant_check
 from .llm import LLM
 from .metrics import compare, split_summary
 from .report import save_scan
@@ -49,6 +50,7 @@ class ScanState(TypedDict, total=False):
     fixes: dict
     after_runs: list[dict]
     stop_reason: str
+    instant: dict              # Instant Check result
     out_dir: str
 
 
@@ -62,7 +64,9 @@ def build_graph(llm, client, emit):
         labels = ", ".join(f"{t['name']} [{classify_tool(t)}]" for t in all_tools)
         emit("inspect", f"{len(all_tools)} tools: {labels}")
         emit("inspect", f"{len(tools)} cleared for calling")
-        update: dict[str, Any] = {"all_tools": all_tools, "tools": tools}
+        instant = instant_check(all_tools)
+        emit("instant_check", f"Description quality: {instant['score']}/100, grade {instant['grade']}")
+        update: dict[str, Any] = {"all_tools": all_tools, "tools": tools, "instant": instant}
         if not tools:
             update["stop_reason"] = "No tool is cleared for calling. Confirm safe tools (likely-read-only / unsure) first."
         return update

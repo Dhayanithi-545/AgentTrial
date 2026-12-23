@@ -47,6 +47,7 @@ copy .env.example .env          # Ubuntu: cp .env.example .env   then add your k
 python -m unittest discover tests -v              # offline tests, no keys needed
 python src/agenttrial.py tools                    # see tools exactly as the agent sees them
 python src/agenttrial.py tools --target https://learn.microsoft.com/api/mcp    # any public MCP server
+python src/agenttrial.py check --target https://learn.microsoft.com/api/mcp    # Instant Check: grade descriptions in seconds, no AI
 python src/agenttrial.py scan --models mock       # offline demo with a keyword baseline (not an AI)
 python src/agenttrial.py scan --tasks data/tasks.json --trials 3          # your own hand-written tasks
 python src/agenttrial.py auto --target https://learn.microsoft.com/api/mcp     # AI writes + checks tasks, then scans

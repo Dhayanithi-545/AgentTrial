@@ -32,7 +32,8 @@ src/engine/
   task_builder  AI agent: explore the server with safe calls, write tasks
   task_check    rules: test-call each task, drop bad ones
   fixer     AI agent: rewrite weak descriptions (tuning failures only)
-  pipeline  LangGraph graph: inspect → build → check → run → fix → re-run → report
+  instant_check rules: grade descriptions and inputs, look-alike tools, token size (no AI)
+  pipeline  LangGraph graph: inspect (+ Instant Check) → build → check → run → fix → re-run → report
   report    results/<date>/report.md, results.json, patch.json
 
 tests/test_agenttrial.py checks safety, connect, judge, metrics, fixer, runner offline.

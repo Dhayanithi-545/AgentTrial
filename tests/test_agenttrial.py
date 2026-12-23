@@ -17,6 +17,7 @@ from mcp import Client  # noqa: E402
 
 from engine.connect import list_target_tools, safe_url  # noqa: E402
 from engine.fixer import propose_fixes  # noqa: E402
+from engine.instant_check import instant_check  # noqa: E402
 from engine.judge import judge, value_matches  # noqa: E402
 from engine.llm import LLM  # noqa: E402
 from engine.pipeline import build_graph  # noqa: E402
@@ -308,8 +309,34 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(len(final["before_runs"]), 4)
             report = (Path(final["out_dir"]) / "report.md").read_text(encoding="utf-8")
             self.assertIn("written by the Task Builder AI", report)
+            self.assertIn("## Instant Check", report)
         self.assertEqual(events[0], "inspect")
+        self.assertIn("instant_check", events)
         self.assertIn("report", events)
+
+
+class InstantCheckTests(unittest.TestCase):
+    def test_weak_and_good_tools(self):
+        weak = {"name": "get_usage", "description": "Usage.", "input_schema": {
+            "properties": {"month": {"type": "string"}, "status": {"type": "string"}}}}
+        good = {"name": "get_monthly_usage", "description": (
+            "Returns API call counts for one customer in one month. Use list_customers first to get the customer id."),
+            "input_schema": {"properties": {
+                "customer_id": {"type": "string", "description": "Customer id like cus_2, returned by list_customers."},
+                "month": {"type": "string", "description": "Month as YYYY-MM, e.g. 2026-11."}}}}
+        result = instant_check([weak, good])
+        by_name = {t["name"]: t for t in result["tools"]}
+        rules = {f["rule"] for f in by_name["get_usage"]["findings"]}
+        self.assertTrue({"vague-description", "date-no-format", "choice-no-values", "param-no-description"} <= rules)
+        self.assertEqual(by_name["get_monthly_usage"]["grade"], "A")
+        self.assertIn(by_name["get_usage"]["grade"], ("D", "F"))
+
+    def test_lookalikes_but_not_read_vs_write(self):
+        tools = [{"name": "list_customers", "description": "Gets customers.", "input_schema": {}},
+                 {"name": "find_customer", "description": "Finds a customer.", "input_schema": {}},
+                 {"name": "delete_customer", "description": "Deletes a customer.", "input_schema": {}}]
+        pairs = [sorted(p["tools"]) for p in instant_check(tools)["lookalikes"]]
+        self.assertEqual(pairs, [["find_customer", "list_customers"]])
 
 
 if __name__ == "__main__":
