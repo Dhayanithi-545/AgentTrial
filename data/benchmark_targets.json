@@ -1,0 +1,10 @@
+[
+  {"label": "docs search A", "url": "https://learn.microsoft.com/api/mcp", "allow_tools": []},
+  {"label": "docs search B", "url": "https://knowledge-mcp.global.api.aws", "allow_tools": []},
+  {"label": "docs search C", "url": "https://docs.mcp.cloudflare.com/mcp", "allow_tools": []},
+  {"label": "library docs", "url": "https://mcp.context7.com/mcp", "allow_tools": []},
+  {"label": "repo Q&A", "url": "https://mcp.deepwiki.com/mcp",
+   "allow_tools": ["ask_wiki_question", "read_wiki_contents", "read_wiki_structure"]},
+  {"label": "repo docs", "url": "https://gitmcp.io/modelcontextprotocol/python-sdk",
+   "allow_tools": ["fetch_python_sdk_documentation", "search_python_sdk_documentation", "search_python_sdk_code"]}
+]

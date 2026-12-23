@@ -18,7 +18,7 @@ PROVIDERS = {
 }
 # Model names change often: check the provider's model list before a real scan.
 # Checked 2026-12-22 with the provider's /models list (Llama 3.3 70B was retired on Groq).
-DEFAULT_MODELS = "groq:openai/gpt-oss-120b,groq:qwen/qwen3.8-27b"
+DEFAULT_MODELS = "gemini:gemini-3.5-flash-lite,groq:openai/gpt-oss-20b"
 DEFAULT_TARGET = "python src/practice_server.py"
 
 MAX_STEPS = 8            # model turns per task; more = TOO_MANY_STEPS
