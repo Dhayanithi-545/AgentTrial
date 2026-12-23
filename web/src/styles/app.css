@@ -244,3 +244,4 @@ th.num, td.num { text-align: right; white-space: nowrap; }
   .how__route { grid-template-columns: minmax(0, 1fr); }
 }
 .signin { display: flex; flex-wrap: wrap; gap: var(--space-sm); align-items: center; }
+.live .routemap svg { max-height: 280px; }

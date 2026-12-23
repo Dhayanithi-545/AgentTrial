@@ -8,11 +8,11 @@ export type Lit = Record<string, "pass" | "fail">;
 
 type Props = { tools: string[]; lit?: Lit; current?: string | null; caption?: string };
 
-const W = 560;
+const W = 660;
 const H = 340;
 const AGENT = { x: 48, y: H / 2 };
 const SERVER = { x: 236, y: H / 2 };
-const TOOL_X = 400;
+const TOOL_X = 380;
 const MAX_TOOLS = 6;
 
 export default function RouteMap({ tools, lit = {}, current = null, caption }: Props) {
@@ -54,5 +54,5 @@ export default function RouteMap({ tools, lit = {}, current = null, caption }: P
 }
 
 function clip(name: string) {
-  return name.length > 20 ? `${name.slice(0, 19)}…` : name;
+  return name.length > 30 ? `${name.slice(0, 29)}…` : name;
 }
