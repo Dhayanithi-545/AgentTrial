@@ -17,6 +17,11 @@ export default function Report({ view, onNew }: { view: View; onNew: () => void 
     setTaskId(id);
     const runs = view.runs.filter((r) => r.task_id === id);
     setRunIndex(Math.max(0, runs.findIndex((r) => !r.passed)));
+    // On narrow screens the trace sits below the list: bring it into view.
+    if (window.matchMedia("(max-width: 70rem)").matches) {
+      const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      requestAnimationFrame(() => document.querySelector(".trace")?.scrollIntoView({ behavior: still ? "auto" : "smooth" }));
+    }
   };
 
   async function copyLink() {

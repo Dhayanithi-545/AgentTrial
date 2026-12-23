@@ -23,7 +23,7 @@ log = logging.getLogger("agenttrial.jobs")
 # Models per provider, checked 2026-12-23 (they must support tool calling on a free key).
 PROVIDER_MODELS = {
     "groq": ["groq:openai/gpt-oss-20b", "groq:qwen/qwen3.8-27b"],
-    "gemini": ["gemini:gemini-3.5-flash-lite", "gemini:gemini-3-flash-preview"],
+    "gemini": ["gemini:gemini-3.5-flash-lite", "gemini:gemini-3.1-flash-lite"],  # preview models: 20 requests/day
 }
 SHARED_MODELS = [m.strip() for m in os.environ.get(
     "AGENTTRIAL_WEB_MODELS", "groq:openai/gpt-oss-20b,gemini:gemini-3.5-flash-lite").split(",") if m.strip()]

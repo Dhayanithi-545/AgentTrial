@@ -32,12 +32,29 @@ def value_matches(actual, acceptable):
     return False
 
 
+def stem(word):
+    """identities -> identity, docs -> doc, searches -> search: plurals must not fail a run."""
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 4 and word.endswith(("ches", "shes", "sses", "xes")):
+        return word[:-2]
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
+def text_words(value):
+    text = value if isinstance(value, str) else json.dumps(value)
+    return {stem(w) for w in re.findall(r"[a-z0-9]+", text.lower())}
+
+
 def rule_matches(actual, rule):
     if actual is None or actual == "" or actual == [] or actual == {}:
         return False
     if "contains" in rule:
-        text = (actual if isinstance(actual, str) else json.dumps(actual)).lower()
-        return all(str(word).lower() in text for word in rule["contains"])
+        # Every word of every phrase must appear, in any order, ignoring case and plurals.
+        have = text_words(actual)
+        return all(text_words(str(phrase)) <= have for phrase in rule["contains"])
     return bool(rule.get("any"))
 
 

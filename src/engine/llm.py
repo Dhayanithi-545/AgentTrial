@@ -135,8 +135,12 @@ class LLM:
                     data = json.loads(response.read())
                 break
             except urllib.error.HTTPError as err:
-                detail = err.read().decode(errors="replace")[:300]
+                full = err.read().decode(errors="replace")[:3000]
+                detail = full[:300]
                 retry_after = err.headers.get("Retry-After")
+                if err.code == 429 and ("PerDay" in full or "per day" in full.lower()):
+                    raise QuotaExceeded(f"{provider} model {name}: free daily limit used up. "
+                                        "Try again tomorrow, or use another model, key or provider.")
                 if err.code == 429 and retry_after and retry_after.isdigit() and int(retry_after) > MAX_RETRY_WAIT:
                     minutes = int(retry_after) // 60 + 1
                     raise QuotaExceeded(f"{provider} model {name}: free limit used up. "
@@ -159,8 +163,10 @@ class LLM:
         message = data["choices"][0]["message"]
         usage = data.get("usage") or {}
         self.tokens += usage.get("total_tokens", 0)
+        # extra_content: Gemini 3 puts a "thought signature" here that must be sent back on the next turn.
         calls = [{"id": c.get("id") or f"call_{i}", "name": c["function"]["name"],
-                  "arguments": c["function"].get("arguments") or "{}"}
+                  "arguments": c["function"].get("arguments") or "{}",
+                  **({"extra_content": c["extra_content"]} if c.get("extra_content") else {})}
                  for i, c in enumerate(message.get("tool_calls") or [])]
         return {"content": message.get("content") or "", "tool_calls": calls,
                 "usage": {"input": usage.get("prompt_tokens", 0), "output": usage.get("completion_tokens", 0)}}

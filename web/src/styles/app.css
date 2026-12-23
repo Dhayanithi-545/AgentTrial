@@ -2,6 +2,7 @@
  * nav: top bar, wordmark and one link · signature: the live run board, every task x model run landing as a cell on an ink band · states: loading, empty, error, full · wayfind: platform
  * axes: light/mono/cool · posture: committed · contrast: pass · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: S, a form plus a table could be any checker; the ink run board and grade plate carry the scan itself */
+/* Hallmark · waive 39b · button.taskrow is a whole task row (request, expected tool, results per model) used as a selectable list item · three lines of content cannot fit a 40px control; it keeps a 44px+ hit target */
 @import url("./tokens.css");
 @import url("./base.css");
 
@@ -245,3 +246,5 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 }
 .signin { display: flex; flex-wrap: wrap; gap: var(--space-sm); align-items: center; }
 .live .routemap svg { max-height: 280px; }
+.choice__cell { white-space: nowrap; }
+.trace .choice__cell { font-size: var(--text-xs); padding: 0 var(--space-sm); }
